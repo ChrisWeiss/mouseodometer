@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""
+Working Mouse Odometer with Motion-Activated LCD
+Uses a different approach for device access
+"""
+
+import time
+import math
+import sys
+import os
+import evdev
+from typing import Optional, List
+
+# Import our motion LCD
+try:
+    from motion_lcd import MotionLCD
+    LCD_AVAILABLE = True
+except Exception:
+    LCD_AVAILABLE = False
+    print("⚠️ Motion LCD not available - running without display")
+
+
+class WorkingMouseOdometer:
+    """Working mouse odometer with motion-activated LCD display."""
+    
+    def __init__(self, dpi: int = 1000, track_axis: str = "both", lcd_config: dict = None):
+        """
+        Initialize the mouse odometer with LCD.
+        
+        Args:
+            dpi: Mouse DPI (dots per inch) - default 1000 DPI
+            track_axis: Which axis to track - "x", "y", or "both"
+            lcd_config: LCD configuration dictionary
+        """
+        self.dpi = dpi
+        self.track_axis = track_axis.lower()
+        self.total_x_movement = 0.0
+        self.total_y_movement = 0.0
+        self.total_distance_pixels = 0.0
+        self.total_distance_inches = 0.0
+        self.start_time = time.time()
+        self.last_move_time = None
+        self.is_running = False
+        
+        # Speed tracking
+        self.current_speed_pixels_per_sec = 0.0
+        self.current_speed_inches_per_sec = 0.0
+        self.max_speed_pixels_per_sec = 0.0
+        self.max_speed_inches_per_sec = 0.0
+        
+        # Session tracking
+        self.session_start_time = time.time()
+        self.session_distance_inches = 0.0
+        
+        # Conversion factors - direct mouse DPI to inches
+        self.inches_per_pixel = 1.0 / self.dpi
+        
+        # LCD display
+        self.lcd = None
+        if LCD_AVAILABLE and lcd_config and lcd_config.get('enabled', False):
+            try:
+                self.lcd = MotionLCD()
+                if self.lcd.is_enabled():
+                    # Set motion timeout from config
+                    motion_timeout = lcd_config.get('motion_timeout', 5.0)
+                    self.lcd.set_motion_timeout(motion_timeout)
+                    
+                    # Start auto-update
+                    self.lcd.start_auto_update(self._get_lcd_data, 0.5)
+                    print("✅ Motion LCD display enabled")
+                else:
+                    print("⚠️ LCD display not available")
+            except Exception as e:
+                print(f"⚠️ Failed to initialize LCD: {e}")
+                self.lcd = None
+    
+    def _get_lcd_data(self):
+        """Get data for LCD display."""
+        return (
+            self.total_distance_inches,
+            self.session_distance_inches,
+            self.current_speed_inches_per_sec,
+            self.dpi
+        )
+    
+    def process_movement(self, dx: int, dy: int) -> None:
+        """Handle mouse movement deltas."""
+        if not self.is_running:
+            return
+
+        # Filter by axis if specified
+        if self.track_axis == "x":
+            dy = 0
+        elif self.track_axis == "y":
+            dx = 0
+
+        current_time = time.time()
+        dt = 0.0 if self.last_move_time is None else (current_time - self.last_move_time)
+        self.last_move_time = current_time
+
+        self.total_x_movement += abs(dx)
+        self.total_y_movement += abs(dy)
+        
+        distance = math.sqrt(dx*dx + dy*dy)
+        self.total_distance_pixels += distance
+        self.total_distance_inches += distance * self.inches_per_pixel
+        self.session_distance_inches += distance * self.inches_per_pixel
+        
+        if dt > 0:
+            self.current_speed_pixels_per_sec = distance / dt
+            self.current_speed_inches_per_sec = self.current_speed_pixels_per_sec * self.inches_per_pixel
+            
+            if self.current_speed_pixels_per_sec > self.max_speed_pixels_per_sec:
+                self.max_speed_pixels_per_sec = self.current_speed_pixels_per_sec
+                self.max_speed_inches_per_sec = self.current_speed_inches_per_sec
+        
+        self.print_status()
+    
+    def print_status(self) -> None:
+        """Print current odometer status."""
+        elapsed_time = time.time() - self.start_time
+
+        axis_info = ""
+        if self.track_axis == "x":
+            axis_info = f"X: {self.total_x_movement:.1f}px"
+        elif self.track_axis == "y":
+            axis_info = f"Y: {self.total_y_movement:.1f}px"
+        else:
+            axis_info = f"X: {self.total_x_movement:.1f}px, Y: {self.total_y_movement:.1f}px"
+
+        print(f"\rMouse Odometer - {axis_info}, "
+              f"Total: {self.total_distance_pixels:.1f}px "
+              f"({self.total_distance_inches:.2f}\"), "
+              f"Speed: {self.current_speed_pixels_per_sec:.1f}px/s "
+              f"({self.current_speed_inches_per_sec:.2f}\"/s), "
+              f"Time: {elapsed_time:.1f}s", end="", flush=True)
+
+    def start(self) -> None:
+        """Start tracking mouse movement."""
+        self.is_running = True
+        self.start_time = time.time()
+        self.session_start_time = time.time()
+        self.session_distance_inches = 0.0
+        
+        if self.lcd:
+            self.lcd.display_message("Mouse Odometer", "Starting...", force_backlight=True)
+            time.sleep(1)
+            self.lcd.display_message("Mouse Odometer", "Ready!")
+            time.sleep(1)
+        
+        print("Mouse Odometer started. Press Ctrl+C to stop.")
+    
+    def stop(self) -> None:
+        """Stop tracking mouse movement."""
+        self.is_running = False
+        
+        if self.lcd:
+            self.lcd.display_message("Mouse Odometer", "Stopped", force_backlight=True)
+            time.sleep(2)
+            self.lcd.cleanup()
+        
+        print("\nMouse Odometer stopped.")
+    
+    def get_stats(self) -> dict:
+        """Get current statistics."""
+        elapsed_time = time.time() - self.start_time
+        session_time = time.time() - self.session_start_time
+        
+        return {
+            'total_distance_pixels': self.total_distance_pixels,
+            'total_distance_inches': self.total_distance_inches,
+            'session_distance_inches': self.session_distance_inches,
+            'current_speed_inches_per_sec': self.current_speed_inches_per_sec,
+            'max_speed_inches_per_sec': self.max_speed_inches_per_sec,
+            'elapsed_time': elapsed_time,
+            'session_time': session_time,
+            'dpi': self.dpi
+        }
+
+
+def find_working_mouse_device():
+    """Find a working mouse device."""
+    mouse_devices = []
+    try:
+        for item in os.listdir('/dev/input'):
+            if item.startswith('event'):
+                device_path = f'/dev/input/{item}'
+                try:
+                    device = evdev.InputDevice(device_path)
+                    if evdev.ecodes.EV_REL in device.capabilities():
+                        mouse_devices.append(device_path)
+                        print(f"✅ Found mouse device: {device_path} - {device.name}")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return mouse_devices
+
+
+def main():
+    """Main function for working mouse odometer with LCD."""
+    import argparse
+    
+    parser = argparse.ArgumentParser(description='Working Mouse Odometer with Motion-Activated LCD')
+    parser.add_argument('--dpi', type=int, default=1000, help='Mouse DPI (default: 1000)')
+    parser.add_argument('--axis', choices=['x', 'y', 'both'], default='both', help='Track axis (default: both)')
+    parser.add_argument('--device', help='Specific input device path')
+    parser.add_argument('--lcd-timeout', type=float, default=5.0, help='LCD motion timeout in seconds (default: 5.0)')
+    parser.add_argument('--no-lcd', action='store_true', help='Disable LCD display')
+    
+    args = parser.parse_args()
+    
+    # LCD configuration
+    lcd_config = {
+        'enabled': not args.no_lcd,
+        'motion_timeout': args.lcd_timeout
+    }
+    
+    # Initialize mouse odometer with LCD
+    odometer = WorkingMouseOdometer(
+        dpi=args.dpi,
+        track_axis=args.axis,
+        lcd_config=lcd_config
+    )
+    
+    # Find mouse devices
+    devices = find_working_mouse_device()
+    if not devices:
+        print("❌ No mouse devices found!")
+        return 1
+    
+    # Use specific device if provided
+    if args.device:
+        if args.device in devices:
+            devices = [args.device]
+        else:
+            print(f"❌ Device {args.device} not found!")
+            return 1
+    
+    print(f"✅ Found {len(devices)} mouse device(s)")
+    
+    try:
+        odometer.start()
+        
+        # Main tracking loop - try each device until one works
+        for device_path in devices:
+            print(f"📱 Trying device: {device_path}")
+            try:
+                device = evdev.InputDevice(device_path)
+                print(f"📱 Device name: {device.name}")
+                
+                # Test if device responds
+                print("🖱️ Move your mouse to test this device...")
+                test_events = 0
+                start_time = time.time()
+                
+                for event in device.read_loop():
+                    if not odometer.is_running:
+                        break
+                    
+                    # Test for a few seconds
+                    if time.time() - start_time > 3:
+                        if test_events == 0:
+                            print(f"❌ No movement detected on {device_path}, trying next device...")
+                            break
+                        else:
+                            print(f"✅ Movement detected on {device_path}, continuing...")
+                            break
+                    
+                    if event.type == evdev.ecodes.EV_REL:
+                        test_events += 1
+                        if event.code == evdev.ecodes.REL_X:
+                            odometer.process_movement(event.value, 0)
+                        elif event.code == evdev.ecodes.REL_Y:
+                            odometer.process_movement(0, event.value)
+                
+                # If we get here and test_events > 0, this device works
+                if test_events > 0:
+                    print(f"✅ Using device: {device_path}")
+                    # Continue with this device
+                    for event in device.read_loop():
+                        if not odometer.is_running:
+                            break
+                        if event.type == evdev.ecodes.EV_REL:
+                            if event.code == evdev.ecodes.REL_X:
+                                odometer.process_movement(event.value, 0)
+                            elif event.code == evdev.ecodes.REL_Y:
+                                odometer.process_movement(0, event.value)
+                    break
+                    
+            except Exception as e:
+                print(f"❌ Error with {device_path}: {e}")
+                continue
+    
+    except KeyboardInterrupt:
+        print("\n🛑 Stopping...")
+    finally:
+        odometer.stop()
+    
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

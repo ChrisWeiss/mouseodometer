@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """
-Mouse Odometer - Track physical mouse movement distance
-
-A headless Raspberry Pi application that tracks USB HID mouse movement
-and calculates the total distance traveled in real-world units.
+Unified Mouse Odometer with Motion-Activated LCD Display
+Reads all configuration from config.json
 """
 
 import time
@@ -12,9 +10,8 @@ import json
 import sys
 import os
 import errno
-import select
 import threading
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 
 # Headless Pi: use evdev/raw only
 try:
@@ -27,142 +24,35 @@ try:
 except Exception:
     mqtt = None
 
-
-def find_mouse_devices() -> List[str]:
-    """Find available mouse input devices."""
-    devices = []
-    try:
-        for item in os.listdir('/dev/input'):
-            if item.startswith('event') or item.startswith('mouse') or item == 'mice':
-                devices.append(f'/dev/input/{item}')
-    except Exception:
-        pass
-    return devices
-
-
-def check_permissions(devices: List[str]) -> bool:
-    """Check if we can access mouse devices."""
-    for device in devices:
-        try:
-            if device.endswith('mice'):
-                os.open(device, os.O_RDONLY | os.O_NONBLOCK)
-            else:
-                evdev.InputDevice(device)
-            return True
-        except Exception:
-            continue
-    return False
-
-
-class MQTTReporter:
-    """Handle MQTT reporting of distance data."""
-    
-    def __init__(self, config: dict):
-        self.config = config
-        self.client = None
-        self.connected = False
-        self.last_report_time = 0.0
-        
-    def connect(self):
-        """Connect to MQTT broker."""
-        if not mqtt or not self.config.get('enabled', False):
-            return False
-            
-        try:
-            self.client = mqtt.Client()
-            if self.config.get('username'):
-                self.client.username_pw_set(
-                    self.config['username'], 
-                    self.config.get('password', '')
-                )
-            
-            self.client.on_connect = self._on_connect
-            self.client.on_disconnect = self._on_disconnect
-            
-            self.client.connect(
-                self.config['broker'], 
-                self.config.get('port', 1883),
-                60
-            )
-            self.client.loop_start()
-            return True
-        except Exception as e:
-            print(f"MQTT connection failed: {e}")
-            return False
-    
-    def _on_connect(self, client, userdata, flags, rc):
-        if rc == 0:
-            self.connected = True
-            print("MQTT connected")
-        else:
-            print(f"MQTT connection failed with code {rc}")
-    
-    def _on_disconnect(self, client, userdata, rc):
-        self.connected = False
-        print("MQTT disconnected")
-    
-    def report_distance(self, total_distance_pixels: float, total_distance_inches: float, 
-                       x_movement: float, y_movement: float, elapsed_time: float):
-        """Report distance data to MQTT if interval has passed."""
-        if not self.connected or not self.client:
-            return
-            
-        current_time = time.time()
-        if current_time - self.last_report_time < self.config.get('report_interval', 5.0):
-            return
-            
-        self.last_report_time = current_time
-        
-        data = {
-            "timestamp": current_time,
-            "total_distance_pixels": round(total_distance_pixels, 1),
-            "total_distance_inches": round(total_distance_inches, 2),
-            "total_distance_cm": round(total_distance_inches * 2.54, 2),
-            "x_movement": round(x_movement, 1),
-            "y_movement": round(y_movement, 1),
-            "elapsed_time": round(elapsed_time, 1),
-            "average_speed_pixels_per_sec": round(total_distance_pixels / elapsed_time if elapsed_time > 0 else 0, 1),
-            "average_speed_inches_per_sec": round(total_distance_inches / elapsed_time if elapsed_time > 0 else 0, 2)
-        }
-        
-        try:
-            self.client.publish(
-                self.config['topic'],
-                json.dumps(data),
-                qos=self.config.get('qos', 0),
-                retain=self.config.get('retain', False)
-            )
-        except Exception as e:
-            print(f"MQTT publish failed: {e}")
-    
-    def disconnect(self):
-        """Disconnect from MQTT broker."""
-        if self.client:
-            self.client.loop_stop()
-            self.client.disconnect()
+# Import our odometer LCD
+try:
+    from odometer_lcd import OdometerLCD
+    LCD_AVAILABLE = True
+except Exception:
+    LCD_AVAILABLE = False
+    print("⚠️ Odometer LCD not available - running without display")
 
 
 class MouseOdometer:
-    """Track mouse movement and calculate distance traveled."""
+    """Unified mouse odometer with motion-activated LCD display."""
     
-    def __init__(self, dpi: int = 1000, track_axis: str = "both", mqtt_config: dict = None):
+    def __init__(self, config_file: str = "config.json"):
         """
-        Initialize the mouse odometer.
+        Initialize the mouse odometer with configuration from file.
         
         Args:
-            dpi: Mouse DPI (dots per inch) - default 1000 DPI
-            track_axis: Which axis to track - "x", "y", or "both"
-            mqtt_config: MQTT configuration dictionary
+            config_file: Path to configuration file
         """
-        self.dpi = dpi
-        self.track_axis = track_axis.lower()
+        self.config = self._load_config(config_file)
+        self.is_running = False
+        
+        # Mouse tracking
         self.total_x_movement = 0.0
         self.total_y_movement = 0.0
         self.total_distance_pixels = 0.0
         self.total_distance_inches = 0.0
         self.start_time = time.time()
         self.last_move_time = None
-        self.is_running = False
         
         # Speed tracking
         self.current_speed_pixels_per_sec = 0.0
@@ -170,13 +60,74 @@ class MouseOdometer:
         self.max_speed_pixels_per_sec = 0.0
         self.max_speed_inches_per_sec = 0.0
         
-        # Conversion factors - direct mouse DPI to inches
-        self.inches_per_pixel = 1.0 / self.dpi
+        # Session tracking
+        self.session_start_time = time.time()
+        self.session_distance_inches = 0.0
         
-        # MQTT reporting
-        self.mqtt_reporter = MQTTReporter(mqtt_config or {})
-        if mqtt_config and mqtt_config.get('enabled', False):
-            self.mqtt_reporter.connect()
+        # Conversion factors
+        dpi = self.config["mouse"]["dpi"]
+        self.inches_per_pixel = 1.0 / dpi
+        
+        # Display settings
+        self.last_display_update = 0
+        self.last_terminal_update = 0
+        
+        # Initialize components
+        self._init_mqtt()
+        self._init_lcd()
+    
+    def _load_config(self, config_file: str) -> Dict[str, Any]:
+        """Load configuration from JSON file."""
+        try:
+            with open(config_file, 'r') as f:
+                config = json.load(f)
+            print(f"✅ Configuration loaded from {config_file}")
+            return config
+        except Exception as e:
+            print(f"❌ Failed to load config: {e}")
+            # Return default config
+            return {
+                "mouse": {"dpi": 1000, "track_axis": "both", "device": None},
+                "display": {"enabled": True, "update_interval": 0.05, "motion_timeout": 5.0},
+                "terminal": {"enabled": True, "update_interval": 0.1, "verbose": False},
+                "mqtt": {"enabled": False},
+                "performance": {"main_loop_delay": 0.001, "display_fps": 20, "lcd_fps": 20}
+            }
+    
+    def _init_mqtt(self):
+        """Initialize MQTT reporting."""
+        self.mqtt_reporter = None
+        if (self.config["mqtt"]["enabled"] and mqtt):
+            try:
+                self.mqtt_reporter = MQTTReporter(self.config["mqtt"])
+                self.mqtt_reporter.connect()
+            except Exception as e:
+                print(f"⚠️ MQTT initialization failed: {e}")
+                self.mqtt_reporter = None
+    
+    def _init_lcd(self):
+        """Initialize LCD display."""
+        self.lcd = None
+        if (LCD_AVAILABLE and self.config["display"]["enabled"]):
+            try:
+                self.lcd = OdometerLCD()
+                if self.lcd.is_enabled():
+                    self.lcd.set_motion_timeout(self.config["display"]["motion_timeout"])
+                    update_interval = 1.0 / self.config["performance"]["lcd_fps"]
+                    self.lcd.start_auto_update(self._get_lcd_data, update_interval)
+                    print("✅ LCD display enabled")
+                else:
+                    print("⚠️ LCD display not available")
+            except Exception as e:
+                print(f"⚠️ LCD initialization failed: {e}")
+                self.lcd = None
+    
+    def _get_lcd_data(self):
+        """Get data for LCD display."""
+        return (
+            self.current_speed_inches_per_sec,
+            self.total_distance_inches
+        )
     
     def process_movement(self, dx: int, dy: int) -> None:
         """Handle mouse movement deltas."""
@@ -184,9 +135,10 @@ class MouseOdometer:
             return
 
         # Filter by axis if specified
-        if self.track_axis == "x":
+        track_axis = self.config["mouse"]["track_axis"]
+        if track_axis == "x":
             dy = 0
-        elif self.track_axis == "y":
+        elif track_axis == "y":
             dx = 0
 
         current_time = time.time()
@@ -199,6 +151,7 @@ class MouseOdometer:
         distance = math.sqrt(dx*dx + dy*dy)
         self.total_distance_pixels += distance
         self.total_distance_inches += distance * self.inches_per_pixel
+        self.session_distance_inches += distance * self.inches_per_pixel
         
         if dt > 0:
             self.current_speed_pixels_per_sec = distance / dt
@@ -208,90 +161,114 @@ class MouseOdometer:
                 self.max_speed_pixels_per_sec = self.current_speed_pixels_per_sec
                 self.max_speed_inches_per_sec = self.current_speed_inches_per_sec
         
-        self.print_status()
-        
-        # Report to MQTT if enabled
-        if self.mqtt_reporter and self.mqtt_reporter.connected:
-            elapsed_time = time.time() - self.start_time
-            self.mqtt_reporter.report_distance(
-                self.total_distance_pixels,
-                self.total_distance_inches,
-                self.total_x_movement,
-                self.total_y_movement,
-                elapsed_time
-            )
+        # Update displays
+        self._update_displays(current_time)
     
-    def print_status(self) -> None:
-        """Print current odometer status."""
+    def _update_displays(self, current_time: float):
+        """Update LCD and terminal displays."""
+        # Update LCD display
+        if (self.lcd and 
+            current_time - self.last_display_update >= self.config["display"]["update_interval"]):
+            self.last_display_update = current_time
+        
+        # Update terminal display
+        if (self.config["terminal"]["enabled"] and 
+            current_time - self.last_terminal_update >= self.config["terminal"]["update_interval"]):
+            self._print_terminal_status()
+            self.last_terminal_update = current_time
+        
+        # Update MQTT
+        if (self.mqtt_reporter and 
+            current_time - self.last_mqtt_update >= self.config["mqtt"]["report_interval"]):
+            self._report_mqtt()
+            self.last_mqtt_update = current_time
+    
+    def _print_terminal_status(self):
+        """Print current status to terminal."""
         elapsed_time = time.time() - self.start_time
+        track_axis = self.config["mouse"]["track_axis"]
 
         axis_info = ""
-        if self.track_axis == "x":
+        if track_axis == "x":
             axis_info = f"X: {self.total_x_movement:.1f}px"
-        elif self.track_axis == "y":
+        elif track_axis == "y":
             axis_info = f"Y: {self.total_y_movement:.1f}px"
         else:
             axis_info = f"X: {self.total_x_movement:.1f}px, Y: {self.total_y_movement:.1f}px"
 
-        print(f"\rMouse Odometer - {axis_info}, "
-              f"Total: {self.total_distance_pixels:.1f}px "
-              f"({self.total_distance_inches:.2f}\"), "
-              f"Speed: {self.current_speed_pixels_per_sec:.1f}px/s "
-              f"({self.current_speed_inches_per_sec:.2f}\"/s), "
-              f"Time: {elapsed_time:.1f}s", end="", flush=True)
+        status_line = (f"Mouse Odometer - {axis_info}, "
+                      f"Total: {self.total_distance_pixels:.1f}px "
+                      f"({self.total_distance_inches:.2f}\"), "
+                      f"Speed: {self.current_speed_pixels_per_sec:.1f}px/s "
+                      f"({self.current_speed_inches_per_sec:.2f}\"/s), "
+                      f"Time: {elapsed_time:.1f}s")
 
+        print(f"\r{status_line}", end="", flush=True)
+    
+    def _report_mqtt(self):
+        """Report data to MQTT."""
+        if not self.mqtt_reporter:
+            return
+        
+        elapsed_time = time.time() - self.start_time
+        self.mqtt_reporter.report_distance(
+            self.total_distance_pixels,
+            self.total_distance_inches,
+            self.total_x_movement,
+            self.total_y_movement,
+            elapsed_time
+        )
+    
     def start(self) -> None:
         """Start tracking mouse movement."""
-        print("Mouse Odometer Started!")
-        print("Move your mouse to see distance tracking.")
-        print("Press Ctrl+C to stop and see final results.")
-        print("-" * 60)
-
         self.is_running = True
         self.start_time = time.time()
-
-    def run_evdev_loop(self, device_path: Optional[str] = None) -> None:
-        """Run the evdev event loop to capture mouse movements."""
+        self.session_start_time = time.time()
+        self.session_distance_inches = 0.0
+        self.last_mqtt_update = time.time()
+        
+        if self.lcd:
+            self.lcd.display_message("Mouse Odometer", "Starting...", force_backlight=True)
+            time.sleep(0.1)
+            self.lcd.display_message("Mouse Odometer", "Ready!")
+            time.sleep(0.1)
+        
+        print("Mouse Odometer started. Press Ctrl+C to stop.")
+    
+    def stop(self) -> None:
+        """Stop tracking mouse movement."""
+        self.is_running = False
+        
+        if self.lcd:
+            self.lcd.display_message("Mouse Odometer", "Stopped", force_backlight=True)
+            time.sleep(0.5)
+            self.lcd.cleanup()
+        
+        print(f"\nMouse Odometer stopped.")
+    
+    def run_evdev_loop(self) -> None:
+        """Run the evdev event loop."""
         if not evdev:
-            print("evdev not available; install 'evdev' to use --evdev mode")
+            print("evdev not available; install 'evdev' to use evdev mode")
             self.stop()
             return
 
         # Find mouse devices
-        devices = find_mouse_devices()
+        devices = self._find_mouse_devices()
         if not devices:
             print("No mouse devices found.")
             self.stop()
             return
 
-        if not check_permissions(devices):
+        if not self._check_permissions(devices):
             print("Permission denied accessing mouse devices.")
             print("Run: sudo usermod -a -G input $USER")
             self.stop()
             return
 
         # Setup devices
-        event_devices = []
-        raw_devices = []
+        event_devices, raw_devices = self._setup_devices(devices)
         
-        for path in devices:
-            if device_path and path != device_path:
-                continue
-                
-            if path.endswith('mice'):
-                try:
-                    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-                    raw_devices.append((path, fd))
-                except Exception:
-                    pass
-            else:
-                try:
-                    dev = evdev.InputDevice(path)
-                    dev.set_nonblocking(True)
-                    event_devices.append((path, dev))
-                except Exception:
-                    pass
-
         if not event_devices and not raw_devices:
             print("No accessible mouse devices found.")
             self.stop()
@@ -332,7 +309,9 @@ class MouseOdometer:
                     except Exception:
                         pass
                 
-                time.sleep(0.01)
+                # Main loop delay
+                time.sleep(self.config["performance"]["main_loop_delay"])
+                
         except KeyboardInterrupt:
             self.stop()
         finally:
@@ -343,119 +322,157 @@ class MouseOdometer:
                 except Exception:
                     pass
 
-    def stop(self) -> None:
-        """Stop tracking and display final results."""
-        self.is_running = False
+    def _find_mouse_devices(self) -> List[str]:
+        """Find available mouse input devices."""
+        devices = []
+        try:
+            for item in os.listdir('/dev/input'):
+                if item.startswith('event') or item == 'mice':
+                    devices.append(f'/dev/input/{item}')
+        except Exception:
+            pass
+        return devices
+
+    def _check_permissions(self, devices: List[str]) -> bool:
+        """Check if we can access mouse devices."""
+        for device in devices:
+            try:
+                if device.endswith('mice'):
+                    fd = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+                    os.close(fd)
+                else:
+                    dev = evdev.InputDevice(device)
+            except Exception as e:
+                print(f"Permission check failed for {device}: {e}")
+                return False
+        return True
+
+    def _setup_devices(self, devices: List[str]):
+        """Setup mouse devices for reading."""
+        event_devices = []
+        raw_devices = []
+        
+        target_device = self.config["mouse"]["device"]
+        
+        for path in devices:
+            if target_device and path != target_device:
+                continue
+                
+            if path.endswith('mice'):
+                try:
+                    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                    raw_devices.append((path, fd))
+                except Exception:
+                    pass
+            else:
+                try:
+                    dev = evdev.InputDevice(path)
+                    dev.set_nonblocking(True)
+                    event_devices.append((path, dev))
+                except Exception:
+                    pass
+        
+        return event_devices, raw_devices
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Get current statistics."""
         elapsed_time = time.time() - self.start_time
+        session_time = time.time() - self.session_start_time
         
-        # Final MQTT report
-        if self.mqtt_reporter and self.mqtt_reporter.connected:
-            self.mqtt_reporter.report_distance(
-                self.total_distance_pixels,
-                self.total_distance_inches,
-                self.total_x_movement,
-                self.total_y_movement,
-                elapsed_time
-            )
-        
-        print("\n\n" + "=" * 60)
-        print("FINAL RESULTS")
-        print("=" * 60)
-        print(f"Total X Movement: {self.total_x_movement:.1f} pixels")
-        print(f"Total Y Movement: {self.total_y_movement:.1f} pixels")
-        print(f"Total Distance: {self.total_distance_pixels:.1f} pixels")
-        print(f"Total Distance: {self.total_distance_inches:.2f} inches")
-        print(f"Total Distance: {self.total_distance_inches * 2.54:.2f} cm")
-        print(f"Tracking Time: {elapsed_time:.1f} seconds")
-        
-        if elapsed_time > 0:
-            avg_speed_pixels = self.total_distance_pixels / elapsed_time
-            avg_speed_inches = self.total_distance_inches / elapsed_time
-            print(f"Average Speed: {avg_speed_pixels:.1f} pixels/second ({avg_speed_inches:.2f}\"/s)")
-        
-        print(f"Maximum Speed: {self.max_speed_pixels_per_sec:.1f} pixels/second ({self.max_speed_inches_per_sec:.2f}\"/s)")
-        print(f"Current Speed: {self.current_speed_pixels_per_sec:.1f} pixels/second ({self.current_speed_inches_per_sec:.2f}\"/s)")
-        print("=" * 60)
-        
-        # Disconnect MQTT
-        if self.mqtt_reporter:
-            self.mqtt_reporter.disconnect()
-
-    def reset(self) -> None:
-        """Reset all counters."""
-        self.total_x_movement = 0.0
-        self.total_y_movement = 0.0
-        self.total_distance_pixels = 0.0
-        self.total_distance_inches = 0.0
-        self.start_time = time.time()
-        self.last_move_time = None
-
-        # Reset speed tracking
-        self.current_speed_pixels_per_sec = 0.0
-        self.current_speed_inches_per_sec = 0.0
-        self.max_speed_pixels_per_sec = 0.0
-        self.max_speed_inches_per_sec = 0.0
-        
-        print("Odometer reset!")
-
-
-def load_config() -> dict:
-    """Load configuration from config.json file."""
-    default_config = {
-        "mouse_dpi": 1000,
-        "track_axis": "both",
-        "update_interval": 0.1,
-        "verbose": False,
-        "mqtt": {
-            "enabled": False,
-            "broker": "localhost",
-            "port": 1883,
-            "username": "",
-            "password": "",
-            "topic": "mouseodometer/distance",
-            "qos": 0,
-            "retain": False,
-            "report_interval": 5.0
+        return {
+            'total_distance_pixels': self.total_distance_pixels,
+            'total_distance_inches': self.total_distance_inches,
+            'session_distance_inches': self.session_distance_inches,
+            'current_speed_inches_per_sec': self.current_speed_inches_per_sec,
+            'max_speed_inches_per_sec': self.max_speed_inches_per_sec,
+            'elapsed_time': elapsed_time,
+            'session_time': session_time,
+            'dpi': self.config["mouse"]["dpi"]
         }
-    }
+
+
+class MQTTReporter:
+    """MQTT reporting for mouse odometer data."""
     
-    try:
-        with open('config.json', 'r') as f:
-            config = json.load(f)
-        # Merge with defaults for missing keys
-        for key, value in default_config.items():
-            if key not in config:
-                config[key] = value
-        return config
-    except (FileNotFoundError, json.JSONDecodeError):
-        print("Using default configuration (config.json not found or invalid)")
-        return default_config
-
-
+    def __init__(self, config: Dict[str, Any]):
+        self.config = config
+        self.client = None
+        self.connected = False
+        
+    def connect(self):
+        """Connect to MQTT broker."""
+        if not mqtt or not self.config.get('enabled', False):
+            return
+            
+        try:
+            self.client = mqtt.Client()
+            
+            # Set credentials if provided
+            username = self.config.get('username')
+            password = self.config.get('password')
+            if username and password:
+                self.client.username_pw_set(username, password)
+            
+            self.client.connect(
+                self.config.get('broker', 'localhost'),
+                self.config.get('port', 1883),
+                self.config.get('keepalive', 60)
+            )
+            self.connected = True
+            print("✅ MQTT connected")
+        except Exception as e:
+            print(f"❌ MQTT connection failed: {e}")
+    
+    def report_distance(self, total_pixels: float, total_inches: float, 
+                       x_movement: float, y_movement: float, elapsed_time: float):
+        """Report distance data to MQTT."""
+        if not self.connected:
+            return
+            
+        try:
+            data = {
+                'total_pixels': total_pixels,
+                'total_inches': total_inches,
+                'x_movement': x_movement,
+                'y_movement': y_movement,
+                'elapsed_time': elapsed_time,
+                'timestamp': time.time()
+            }
+            
+            topic = self.config.get('topic', 'mouseodometer/distance')
+            self.client.publish(topic, json.dumps(data))
+        except Exception as e:
+            print(f"❌ MQTT report failed: {e}")
 
 
 def main():
-    """Main application entry point."""
-    print("Mouse Odometer - USB HID Mouse Movement Tracker")
-    print("=" * 50)
-
-    # Load configuration
-    config = load_config()
-    print(f"Configuration: DPI={config['mouse_dpi']}, Axis={config['track_axis']}")
+    """Main function for unified mouse odometer."""
+    import argparse
     
-    # Create and start odometer
-    odometer = MouseOdometer(
-        dpi=config['mouse_dpi'], 
-        track_axis=config['track_axis'],
-        mqtt_config=config.get('mqtt', {})
-    )
+    parser = argparse.ArgumentParser(description='Unified Mouse Odometer with Motion-Activated LCD')
+    parser.add_argument('--config', default='config.json', help='Configuration file path')
+    parser.add_argument('--no-lcd', action='store_true', help='Disable LCD display')
+    parser.add_argument('--no-terminal', action='store_true', help='Disable terminal output')
     
-    odometer.start()
+    args = parser.parse_args()
+    
+    # Initialize mouse odometer
+    odometer = MouseOdometer(args.config)
+    
+    # Override config with command line arguments
+    if args.no_lcd:
+        odometer.config["display"]["enabled"] = False
+    if args.no_terminal:
+        odometer.config["terminal"]["enabled"] = False
+    
     try:
+        odometer.start()
         odometer.run_evdev_loop()
     finally:
         odometer.stop()
+    
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

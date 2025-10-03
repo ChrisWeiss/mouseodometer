@@ -1,0 +1,185 @@
+[build-system]
+requires = ["setuptools>=45", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mouse-odometer"
+version = "1.0.0"
+description = "A Raspberry Pi-based mouse odometer with LCD display and motion activation"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [
+    {name = "Mouse Odometer Contributors", email = "contributors@mouseodometer.dev"}
+]
+maintainers = [
+    {name = "Mouse Odometer Maintainers", email = "maintainers@mouseodometer.dev"}
+]
+keywords = ["mouse", "odometer", "raspberry-pi", "lcd", "tracking", "distance", "hardware"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: System :: Hardware",
+    "Topic :: System :: Monitoring",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+requires-python = ">=3.8"
+dependencies = [
+    "evdev>=1.4.0",
+    "adafruit-blinka>=8.66.2",
+    "adafruit-circuitpython-charlcd>=3.5.4",
+    "paho-mqtt>=1.6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "black>=22.0.0",
+    "flake8>=5.0.0",
+    "mypy>=1.0.0",
+]
+test = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "pytest-mock>=3.10.0",
+]
+docs = [
+    "sphinx>=5.0.0",
+    "sphinx-rtd-theme>=1.0.0",
+    "myst-parser>=0.18.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/mouseodometer/mouseodometer"
+Documentation = "https://mouseodometer.readthedocs.io"
+Repository = "https://github.com/mouseodometer/mouseodometer.git"
+Issues = "https://github.com/mouseodometer/mouseodometer/issues"
+Changelog = "https://github.com/mouseodometer/mouseodometer/blob/main/CHANGELOG.md"
+
+[project.scripts]
+mouse-odometer = "mouse_odometer:main"
+calibrate-dpi = "calibrate_dpi:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mouse_odometer*", "odometer_lcd*", "calibrate_dpi*"]
+exclude = ["tests*", "*.tests*", "*.tests.*", "tests.*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.json", "*.md", "*.txt", "*.yml", "*.yaml"]
+
+[tool.black]
+line-length = 127
+target-version = ['py38', 'py39', 'py310', 'py311']
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+  # directories
+  \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | build
+  | dist
+)/
+'''
+
+[tool.flake8]
+max-line-length = 127
+extend-ignore = ["E203", "W503"]
+exclude = [
+    ".git",
+    "__pycache__",
+    "build",
+    "dist",
+    ".venv",
+    "venv",
+    ".eggs",
+    "*.egg",
+]
+
+[tool.mypy]
+python_version = "3.8"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_unreachable = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+module = [
+    "evdev.*",
+    "adafruit_blinka.*",
+    "adafruit_circuitpython_charlcd.*",
+    "paho.mqtt.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "--verbose",
+    "--tb=short",
+    "--cov=mouse_odometer",
+    "--cov=odometer_lcd",
+    "--cov=calibrate_dpi",
+    "--cov-report=term-missing",
+    "--cov-report=html",
+    "--cov-report=xml",
+]
+markers = [
+    "hardware: marks tests as hardware tests",
+    "device: marks tests as device tests",
+    "performance: marks tests as performance tests",
+    "integration: marks tests as integration tests",
+    "diagnostic: marks tests as diagnostic tests",
+    "slow: marks tests as slow running",
+    "pi: marks tests as requiring Raspberry Pi",
+    "lcd: marks tests as requiring LCD display",
+    "mouse: marks tests as requiring mouse input",
+]
+
+[tool.coverage.run]
+source = ["mouse_odometer", "odometer_lcd", "calibrate_dpi"]
+omit = [
+    "tests/*",
+    "setup.py",
+    "*/tests/*",
+    "*/test_*",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "if self.debug:",
+    "if settings.DEBUG",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if 0:",
+    "if __name__ == .__main__.:",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+]

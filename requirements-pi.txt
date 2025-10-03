@@ -5,6 +5,10 @@
 # Pi-specific packages (installed via pip in setup_pi.sh)
 RPi.GPIO==0.7.1
 
+# LCD Display support
+adafruit-blinka>=8.66.2
+adafruit-circuitpython-charlcd>=3.5.4
+
 # Optional: For better performance on Pi
 # Uncomment if you want to use these optimizations
 # cython==0.29.33
