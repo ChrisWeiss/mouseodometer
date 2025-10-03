@@ -31,6 +31,24 @@ python3 setup.py --config
 python3 setup.py --test
 ```
 
+### Auto-Start on Boot (Optional)
+```bash
+# Install as systemd service for auto-start on boot
+./install_service.sh
+
+# Start the service immediately
+sudo systemctl start mouse-odometer
+
+# Check service status
+sudo systemctl status mouse-odometer
+
+# View live logs
+sudo journalctl -u mouse-odometer -f
+
+# Uninstall service (if needed)
+./uninstall_service.sh
+```
+
 ### Manual Installation
 
 #### 1. Clone the Repository
