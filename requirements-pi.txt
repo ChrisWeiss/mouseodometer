@@ -1,0 +1,11 @@
+# Raspberry Pi specific requirements
+# Note: evdev and paho-mqtt are installed via system packages (apt)
+# This file is kept for reference but not used in setup_pi.sh
+
+# Pi-specific packages (installed via pip in setup_pi.sh)
+RPi.GPIO==0.7.1
+
+# Optional: For better performance on Pi
+# Uncomment if you want to use these optimizations
+# cython==0.29.33
+# numba==0.57.1

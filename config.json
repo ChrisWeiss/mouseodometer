@@ -1,0 +1,17 @@
+{
+  "mouse_dpi": 1000,
+  "track_axis": "x",
+  "update_interval": 0.1,
+  "verbose": false,
+  "mqtt": {
+    "enabled": true,
+    "broker": "hassio.casadelove.com",
+    "port": 1883,
+    "username": "mousedometer",
+    "password": "gheriujhgasoikaasohi",
+    "topic": "mouseodometer/distance",
+    "qos": 0,
+    "retain": false,
+    "report_interval": 5.0
+  }
+}
