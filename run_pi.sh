@@ -1,8 +1,9 @@
 #!/bin/bash
 # Run script for Mouse Odometer on Raspberry Pi
-
-#!/bin/bash
-# Run script for Mouse Odometer on Raspberry Pi (headless, no venv required)
+# Headless, no venv required
+#
+# Copyright (c) 2025 Mouse Odometer Project
+# MIT License - see LICENSE file for details
 
 # Check for required permissions
 if ! groups $USER | grep -q input; then
@@ -24,7 +25,7 @@ if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
     echo "Usage: ./run_pi.sh [--device PATH]"
     echo "  --device PATH        Explicit input device (e.g., /dev/input/event4 or /dev/input/mice)"
     echo ""
-    echo "For diagnostics, run: ./setup_pi.sh"
+    echo "For diagnostics, run: python3 mouse_odometer.py --check"
     exit 0
 fi
 

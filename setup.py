@@ -2,11 +2,14 @@
 """
 Unified Setup Script for Mouse Odometer
 Combines system setup, configuration, and diagnostics
+
+Copyright (c) 2025 Mouse Odometer Project
+MIT License - see LICENSE file for details
 """
 
 import os
 import sys
-import json
+import configparser
 import platform
 import subprocess
 import getpass
@@ -19,7 +22,7 @@ class MouseOdometerSetup:
     
     def __init__(self):
         self.is_pi = self._detect_pi()
-        self.config_file = "config.json"
+        self.config_file = "config.ini"
     
     def _detect_pi(self) -> bool:
         """Detect if running on Raspberry Pi."""
@@ -200,46 +203,57 @@ class MouseOdometerSetup:
             return
         
         # Create default configuration
-        config = {
-            "mouse": {
-                "dpi": 1000,
-                "track_axis": "both",
-                "device": None
-            },
-            "display": {
-                "enabled": True,
-                "update_interval": 0.05,
-                "motion_timeout": 5.0,
-                "format": {
-                    "velocity_precision": 2,
-                    "distance_round": True
-                }
-            },
-            "terminal": {
-                "enabled": True,
-                "update_interval": 0.1,
-                "verbose": False
-            },
-            "mqtt": {
-                "enabled": False,
-                "broker": "localhost",
-                "port": 1883,
-                "username": None,
-                "password": None,
-                "topic": "mouseodometer/distance",
-                "qos": 0,
-                "retain": False,
-                "report_interval": 1.0
-            },
-            "performance": {
-                "main_loop_delay": 0.001,
-                "display_fps": 20,
-                "lcd_fps": 20
-            }
-        }
+        config = configparser.ConfigParser()
+        
+        # Mouse section
+        config.add_section('mouse')
+        config.set('mouse', 'dpi', '1000')
+        config.set('mouse', 'track_axis', 'both')
+        config.set('mouse', 'device', 'null')
+        
+        # Display section
+        config.add_section('display')
+        config.set('display', 'enabled', 'true')
+        config.set('display', 'update_interval', '0.05')
+        config.set('display', 'motion_timeout', '5.0')
+        
+        # Display format subsection
+        config.add_section('display.format')
+        config.set('display.format', 'velocity_precision', '2')
+        config.set('display.format', 'distance_round', 'true')
+        
+        # Terminal section
+        config.add_section('terminal')
+        config.set('terminal', 'enabled', 'true')
+        config.set('terminal', 'update_interval', '0.1')
+        
+        # MQTT section
+        config.add_section('mqtt')
+        config.set('mqtt', 'enabled', 'false')
+        config.set('mqtt', 'broker', 'localhost')
+        config.set('mqtt', 'port', '1883')
+        config.set('mqtt', 'username', 'null')
+        config.set('mqtt', 'password', 'null')
+        config.set('mqtt', 'topic', 'mouseodometer/distance')
+        config.set('mqtt', 'qos', '0')
+        config.set('mqtt', 'retain', 'false')
+        config.set('mqtt', 'report_interval', '1.0')
+        
+        # Performance section
+        config.add_section('performance')
+        config.set('performance', 'main_loop_delay', '0.001')
+        config.set('performance', 'display_fps', '20')
+        config.set('performance', 'lcd_fps', '20')
+        
+        # Persistence section
+        config.add_section('persistence')
+        config.set('persistence', 'enabled', 'true')
+        config.set('persistence', 'file', 'odometer_state.json')
+        config.set('persistence', 'save_interval', '10.0')
+        config.set('persistence', 'mqtt_fallback', 'false')
         
         with open(self.config_file, 'w') as f:
-            json.dump(config, f, indent=2)
+            config.write(f)
         
         print(f"✓ Configuration file {self.config_file} created")
     
@@ -361,16 +375,12 @@ class MouseOdometerSetup:
             except ValueError:
                 terminal_interval = 0.1
                 print("Invalid interval, using default: 0.1")
-            
-            verbose = input("Verbose output? (y/n, default: n): ").lower() == "y"
         else:
             terminal_interval = 0.1
-            verbose = False
         
         config["terminal"] = {
             "enabled": terminal_enabled,
-            "update_interval": terminal_interval,
-            "verbose": verbose
+            "update_interval": terminal_interval
         }
         
         # MQTT settings
@@ -446,13 +456,72 @@ class MouseOdometerSetup:
             "lcd_fps": lcd_fps
         }
         
+        # Persistence section (add defaults if not in interactive mode)
+        if "persistence" not in config:
+            config["persistence"] = {
+                "enabled": True,
+                "file": "odometer_state.json",
+                "save_interval": 10.0,
+                "mqtt_fallback": False
+            }
+        
         # Save configuration
         print("\n6. Saving Configuration")
         print("-" * 20)
         
         try:
+            # Convert dict to INI format
+            ini_config = configparser.ConfigParser()
+            
+            # Mouse section
+            ini_config.add_section('mouse')
+            ini_config.set('mouse', 'dpi', str(config['mouse']['dpi']))
+            ini_config.set('mouse', 'track_axis', config['mouse']['track_axis'])
+            ini_config.set('mouse', 'device', 'null' if config['mouse']['device'] is None else config['mouse']['device'])
+            
+            # Display section
+            ini_config.add_section('display')
+            ini_config.set('display', 'enabled', str(config['display']['enabled']).lower())
+            ini_config.set('display', 'update_interval', str(config['display']['update_interval']))
+            ini_config.set('display', 'motion_timeout', str(config['display']['motion_timeout']))
+            
+            # Display format subsection
+            ini_config.add_section('display.format')
+            ini_config.set('display.format', 'velocity_precision', str(config['display']['format']['velocity_precision']))
+            ini_config.set('display.format', 'distance_round', str(config['display']['format']['distance_round']).lower())
+            
+            # Terminal section
+            ini_config.add_section('terminal')
+            ini_config.set('terminal', 'enabled', str(config['terminal']['enabled']).lower())
+            ini_config.set('terminal', 'update_interval', str(config['terminal']['update_interval']))
+            
+            # MQTT section
+            ini_config.add_section('mqtt')
+            ini_config.set('mqtt', 'enabled', str(config['mqtt']['enabled']).lower())
+            ini_config.set('mqtt', 'broker', config['mqtt']['broker'])
+            ini_config.set('mqtt', 'port', str(config['mqtt']['port']))
+            ini_config.set('mqtt', 'username', 'null' if config['mqtt']['username'] is None else config['mqtt']['username'])
+            ini_config.set('mqtt', 'password', 'null' if config['mqtt']['password'] is None else config['mqtt']['password'])
+            ini_config.set('mqtt', 'topic', config['mqtt']['topic'])
+            ini_config.set('mqtt', 'qos', str(config['mqtt']['qos']))
+            ini_config.set('mqtt', 'retain', str(config['mqtt']['retain']).lower())
+            ini_config.set('mqtt', 'report_interval', str(config['mqtt']['report_interval']))
+            
+            # Performance section
+            ini_config.add_section('performance')
+            ini_config.set('performance', 'main_loop_delay', str(config['performance']['main_loop_delay']))
+            ini_config.set('performance', 'display_fps', str(config['performance']['display_fps']))
+            ini_config.set('performance', 'lcd_fps', str(config['performance']['lcd_fps']))
+            
+            # Persistence section
+            ini_config.add_section('persistence')
+            ini_config.set('persistence', 'enabled', str(config['persistence']['enabled']).lower())
+            ini_config.set('persistence', 'file', config['persistence']['file'])
+            ini_config.set('persistence', 'save_interval', str(config['persistence']['save_interval']))
+            ini_config.set('persistence', 'mqtt_fallback', str(config['persistence']['mqtt_fallback']).lower())
+            
             with open(self.config_file, 'w') as f:
-                json.dump(config, f, indent=2)
+                ini_config.write(f)
             print(f"✅ Configuration saved to {self.config_file}")
         except Exception as e:
             print(f"❌ Failed to save configuration: {e}")

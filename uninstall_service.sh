@@ -1,5 +1,8 @@
 #!/bin/bash
 # Uninstall Mouse Odometer systemd service
+#
+# Copyright (c) 2025 Mouse Odometer Project
+# MIT License - see LICENSE file for details
 
 set -e
 

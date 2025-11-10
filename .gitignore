@@ -47,4 +47,5 @@ Thumbs.db
 
 # Configuration files with sensitive data
 config.json
+config.ini
 odometer_state.json

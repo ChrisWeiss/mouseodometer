@@ -1,5 +1,8 @@
 #!/bin/bash
 # Install Mouse Odometer as a systemd service for auto-start on boot
+#
+# Copyright (c) 2025 Mouse Odometer Project
+# MIT License - see LICENSE file for details
 
 set -e
 

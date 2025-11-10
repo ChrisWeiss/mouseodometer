@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """
 Unified Mouse Odometer with Motion-Activated LCD Display
-Reads all configuration from config.json
+Reads all configuration from config.ini
+
+Copyright (c) 2025 Mouse Odometer Project
+MIT License - see LICENSE file for details
 """
 
 import time
@@ -10,8 +13,8 @@ import json
 import sys
 import os
 import errno
-import threading
-from typing import Optional, List, Dict, Any
+import configparser
+from typing import List, Dict, Any
 
 # Headless Pi: use evdev/raw only
 try:
@@ -36,7 +39,7 @@ except Exception:
 class MouseOdometer:
     """Unified mouse odometer with motion-activated LCD display."""
     
-    def __init__(self, config_file: str = "config.json"):
+    def __init__(self, config_file: str = "config.ini"):
         """
         Initialize the mouse odometer with configuration from file.
         
@@ -87,21 +90,108 @@ class MouseOdometer:
         self._init_lcd()
     
     def _load_config(self, config_file: str) -> Dict[str, Any]:
-        """Load configuration from JSON file."""
+        """Load configuration from INI file."""
         try:
-            with open(config_file, 'r') as f:
-                config = json.load(f)
+            config = configparser.ConfigParser()
+            config.read(config_file)
+            
+            # Convert INI to nested dict structure
+            result = {}
+            
+            # Mouse section
+            if config.has_section('mouse'):
+                result['mouse'] = {
+                    'dpi': config.getint('mouse', 'dpi', fallback=1000),
+                    'track_axis': config.get('mouse', 'track_axis', fallback='both'),
+                    'device': config.get('mouse', 'device', fallback=None) if config.get('mouse', 'device', fallback=None) != 'null' else None
+                }
+            
+            # Display section
+            if config.has_section('display'):
+                result['display'] = {
+                    'enabled': config.getboolean('display', 'enabled', fallback=True),
+                    'update_interval': config.getfloat('display', 'update_interval', fallback=0.05),
+                    'motion_timeout': config.getfloat('display', 'motion_timeout', fallback=5.0),
+                    'format': {}
+                }
+                # Display format subsection
+                if config.has_section('display.format'):
+                    result['display']['format'] = {
+                        'velocity_precision': config.getint('display.format', 'velocity_precision', fallback=2),
+                        'distance_round': config.getboolean('display.format', 'distance_round', fallback=True)
+                    }
+                else:
+                    result['display']['format'] = {
+                        'velocity_precision': 2,
+                        'distance_round': True
+                    }
+            
+            # Terminal section
+            if config.has_section('terminal'):
+                result['terminal'] = {
+                    'enabled': config.getboolean('terminal', 'enabled', fallback=True),
+                    'update_interval': config.getfloat('terminal', 'update_interval', fallback=0.1)
+                }
+            
+            # MQTT section
+            if config.has_section('mqtt'):
+                result['mqtt'] = {
+                    'enabled': config.getboolean('mqtt', 'enabled', fallback=False),
+                    'broker': config.get('mqtt', 'broker', fallback='localhost'),
+                    'port': config.getint('mqtt', 'port', fallback=1883),
+                    'username': config.get('mqtt', 'username', fallback=None) if config.get('mqtt', 'username', fallback=None) != 'null' else None,
+                    'password': config.get('mqtt', 'password', fallback=None) if config.get('mqtt', 'password', fallback=None) != 'null' else None,
+                    'topic': config.get('mqtt', 'topic', fallback='mouseodometer/distance'),
+                    'qos': config.getint('mqtt', 'qos', fallback=0),
+                    'retain': config.getboolean('mqtt', 'retain', fallback=False),
+                    'report_interval': config.getfloat('mqtt', 'report_interval', fallback=1.0)
+                }
+            
+            # Performance section
+            if config.has_section('performance'):
+                result['performance'] = {
+                    'main_loop_delay': config.getfloat('performance', 'main_loop_delay', fallback=0.001),
+                    'display_fps': config.getint('performance', 'display_fps', fallback=20),
+                    'lcd_fps': config.getint('performance', 'lcd_fps', fallback=20)
+                }
+            
+            # Persistence section
+            if config.has_section('persistence'):
+                result['persistence'] = {
+                    'enabled': config.getboolean('persistence', 'enabled', fallback=True),
+                    'file': config.get('persistence', 'file', fallback='odometer_state.json'),
+                    'save_interval': config.getfloat('persistence', 'save_interval', fallback=10.0),
+                    'mqtt_fallback': config.getboolean('persistence', 'mqtt_fallback', fallback=False)
+                }
+            
+            # Ensure all required sections exist with defaults
+            if 'mouse' not in result:
+                result['mouse'] = {"dpi": 1000, "track_axis": "both", "device": None}
+            if 'display' not in result:
+                result['display'] = {"enabled": True, "update_interval": 0.05, "motion_timeout": 5.0, "format": {"velocity_precision": 2, "distance_round": True}}
+            if 'terminal' not in result:
+                result['terminal'] = {"enabled": True, "update_interval": 0.1}
+            if 'mqtt' not in result:
+                result['mqtt'] = {"enabled": False}
+            if 'performance' not in result:
+                result['performance'] = {"main_loop_delay": 0.001, "display_fps": 20, "lcd_fps": 20}
+            if 'persistence' not in result:
+                result['persistence'] = {"enabled": True, "file": "odometer_state.json", "save_interval": 10.0, "mqtt_fallback": False}
+            
             print(f"✅ Configuration loaded from {config_file}")
-            return config
+            return result
         except Exception as e:
             print(f"❌ Failed to load config: {e}")
+            import traceback
+            traceback.print_exc()
             # Return default config
             return {
                 "mouse": {"dpi": 1000, "track_axis": "both", "device": None},
-                "display": {"enabled": True, "update_interval": 0.05, "motion_timeout": 5.0},
-                "terminal": {"enabled": True, "update_interval": 0.1, "verbose": False},
+                "display": {"enabled": True, "update_interval": 0.05, "motion_timeout": 5.0, "format": {"velocity_precision": 2, "distance_round": True}},
+                "terminal": {"enabled": True, "update_interval": 0.1},
                 "mqtt": {"enabled": False},
-                "performance": {"main_loop_delay": 0.001, "display_fps": 20, "lcd_fps": 20}
+                "performance": {"main_loop_delay": 0.001, "display_fps": 20, "lcd_fps": 20},
+                "persistence": {"enabled": True, "file": "odometer_state.json", "save_interval": 10.0, "mqtt_fallback": False}
             }
     
     def _init_mqtt(self):
@@ -580,16 +670,253 @@ class MQTTReporter:
             print(f"❌ MQTT report failed: {e}")
 
 
+def run_diagnostics(config_file: str = "config.ini"):
+    """Run comprehensive system diagnostics."""
+    import subprocess
+    import socket
+    
+    print("=" * 60)
+    print("Mouse Odometer Diagnostics")
+    print("=" * 60)
+    print()
+    
+    all_ok = True
+    
+    # Check configuration file
+    print("📋 Configuration File")
+    if os.path.exists(config_file):
+        print(f"   ✅ Found: {config_file}")
+        try:
+            config = configparser.ConfigParser()
+            config.read(config_file)
+            print(f"   ✅ Valid INI format")
+        except Exception as e:
+            print(f"   ❌ Invalid format: {e}")
+            all_ok = False
+    else:
+        print(f"   ❌ Not found: {config_file}")
+        print(f"   💡 Copy config.ini.sample to {config_file}")
+        all_ok = False
+    print()
+    
+    # Check Python dependencies
+    print("🐍 Python Dependencies")
+    deps = {
+        'evdev': 'evdev',
+        'paho-mqtt': 'paho.mqtt.client',
+        'RPi.GPIO': 'RPi.GPIO',
+        'adafruit_character_lcd': 'adafruit_character_lcd.character_lcd_rgb_i2c'
+    }
+    for name, module in deps.items():
+        try:
+            __import__(module)
+            print(f"   ✅ {name} available")
+        except ImportError:
+            print(f"   ⚠️  {name} not available (optional)")
+    print()
+    
+    # Check mouse device access
+    print("🖱️  Mouse Device Access")
+    try:
+        if evdev:
+            devices = [evdev.InputDevice(path) for path in evdev.list_devices()]
+            mouse_devices = [d for d in devices if 'mouse' in d.name.lower() or 'Mouse' in d.name]
+            if mouse_devices:
+                print(f"   ✅ Found {len(mouse_devices)} mouse device(s):")
+                for dev in mouse_devices[:3]:  # Show first 3
+                    print(f"      - {dev.path}: {dev.name}")
+            else:
+                print("   ⚠️  No mouse devices detected")
+        else:
+            print("   ❌ evdev library not available")
+            all_ok = False
+        
+        # Check input group membership
+        import grp
+        import pwd
+        try:
+            input_group = grp.getgrnam('input')
+            current_user = pwd.getpwuid(os.getuid())
+            # Check if user is in input group
+            user_in_group = (current_user.pw_name in input_group.gr_mem or 
+                           os.getgid() == input_group.gr_gid)
+            if user_in_group:
+                print("   ✅ User in 'input' group")
+            else:
+                print("   ⚠️  User not in 'input' group")
+                print("   💡 Run: sudo usermod -a -G input $USER")
+        except (KeyError, OSError):
+            print("   ⚠️  Could not check 'input' group membership")
+    except Exception as e:
+        print(f"   ❌ Error checking devices: {e}")
+        all_ok = False
+    print()
+    
+    # Check LCD availability
+    print("📺 LCD Display")
+    if LCD_AVAILABLE:
+        print("   ✅ LCD module available")
+        try:
+            from odometer_lcd import OdometerLCD
+            lcd = OdometerLCD()
+            if lcd.is_enabled():
+                print("   ✅ LCD hardware detected")
+            else:
+                print("   ⚠️  LCD hardware not detected")
+        except Exception as e:
+            print(f"   ⚠️  LCD initialization error: {e}")
+    else:
+        print("   ⚠️  LCD module not available")
+    print()
+    
+    # Check MQTT if configured
+    print("📡 MQTT Status")
+    try:
+        config = configparser.ConfigParser()
+        config.read(config_file)
+        
+        if config.has_section('mqtt'):
+            mqtt_enabled = config.getboolean('mqtt', 'enabled', fallback=False)
+            if mqtt_enabled:
+                print("   ✅ MQTT enabled in configuration")
+                
+                # Check MQTT service
+                try:
+                    result = subprocess.run(['systemctl', 'is-active', 'mosquitto'], 
+                                          capture_output=True, text=True, timeout=2)
+                    if result.returncode == 0 and result.stdout.strip() == 'active':
+                        print("   ✅ MQTT service (mosquitto) running")
+                    else:
+                        print("   ❌ MQTT service (mosquitto) not running")
+                        print("   💡 Start with: sudo systemctl start mosquitto")
+                        all_ok = False
+                except (subprocess.TimeoutExpired, FileNotFoundError, Exception):
+                    print("   ⚠️  Could not check MQTT service status")
+                
+                # Check MQTT port
+                broker = config.get('mqtt', 'broker', fallback='localhost')
+                port = config.getint('mqtt', 'port', fallback=1883)
+                try:
+                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    sock.settimeout(2)
+                    result = sock.connect_ex((broker, port))
+                    sock.close()
+                    if result == 0:
+                        print(f"   ✅ MQTT port {port} accessible on {broker}")
+                    else:
+                        print(f"   ❌ MQTT port {port} not accessible on {broker}")
+                        all_ok = False
+                except Exception as e:
+                    print(f"   ❌ Error checking MQTT port: {e}")
+                    all_ok = False
+                
+                # Check MQTT library
+                if mqtt:
+                    print("   ✅ MQTT library (paho-mqtt) available")
+                    
+                    # Test connection
+                    try:
+                        client = mqtt.Client()
+                        connected = False
+                        
+                        def on_connect(client, userdata, flags, rc):
+                            nonlocal connected
+                            connected = (rc == 0)
+                        
+                        client.on_connect = on_connect
+                        username = config.get('mqtt', 'username', fallback=None)
+                        password = config.get('mqtt', 'password', fallback=None)
+                        if username and username != 'null':
+                            client.username_pw_set(username, password if password != 'null' else None)
+                        
+                        client.connect(broker, port, 5)
+                        client.loop_start()
+                        time.sleep(1)
+                        client.loop_stop()
+                        client.disconnect()
+                        
+                        if connected:
+                            print("   ✅ MQTT connection test successful")
+                        else:
+                            print("   ❌ MQTT connection test failed")
+                            all_ok = False
+                    except Exception as e:
+                        print(f"   ❌ MQTT connection test error: {e}")
+                        all_ok = False
+                else:
+                    print("   ❌ MQTT library (paho-mqtt) not available")
+                    print("   💡 Install with: pip3 install paho-mqtt")
+                    all_ok = False
+                
+                # Show MQTT config
+                print(f"   📋 Broker: {broker}:{port}")
+                print(f"   📋 Topic: {config.get('mqtt', 'topic', fallback='mouseodometer/distance')}")
+            else:
+                print("   ℹ️  MQTT disabled in configuration")
+        else:
+            print("   ℹ️  No MQTT configuration found")
+    except Exception as e:
+        print(f"   ❌ Error checking MQTT: {e}")
+        all_ok = False
+    print()
+    
+    # Check persistence
+    print("💾 Persistence")
+    try:
+        config = configparser.ConfigParser()
+        config.read(config_file)
+        if config.has_section('persistence'):
+            persistence_enabled = config.getboolean('persistence', 'enabled', fallback=True)
+            persistence_file = config.get('persistence', 'file', fallback='odometer_state.json')
+            if persistence_enabled:
+                print(f"   ✅ Persistence enabled (file: {persistence_file})")
+                if os.path.exists(persistence_file):
+                    try:
+                        with open(persistence_file, 'r') as f:
+                            state = json.load(f)
+                            if 'total_distance_inches' in state:
+                                print(f"   ✅ State file exists (distance: {state.get('total_distance_inches', 0):.2f} in)")
+                    except Exception as e:
+                        print(f"   ⚠️  State file exists but invalid: {e}")
+            else:
+                print("   ℹ️  Persistence disabled")
+        else:
+            print("   ℹ️  No persistence configuration")
+    except Exception as e:
+        print(f"   ⚠️  Error checking persistence: {e}")
+    print()
+    
+    # Summary
+    print("=" * 60)
+    print("SUMMARY")
+    print("=" * 60)
+    if all_ok:
+        print("🎉 System Status: READY")
+        print("   All critical components are operational")
+    else:
+        print("⚠️  System Status: ISSUES DETECTED")
+        print("   Review the diagnostics above and fix any issues")
+    print()
+    
+    return 0 if all_ok else 1
+
+
 def main():
     """Main function for unified mouse odometer."""
     import argparse
     
     parser = argparse.ArgumentParser(description='Unified Mouse Odometer with Motion-Activated LCD')
-    parser.add_argument('--config', default='config.json', help='Configuration file path')
+    parser.add_argument('--config', default='config.ini', help='Configuration file path')
     parser.add_argument('--no-lcd', action='store_true', help='Disable LCD display')
     parser.add_argument('--no-terminal', action='store_true', help='Disable terminal output')
+    parser.add_argument('--check', '--diagnose', action='store_true', 
+                       help='Run system diagnostics and exit')
     
     args = parser.parse_args()
+    
+    # Run diagnostics if requested
+    if args.check:
+        return run_diagnostics(args.config)
     
     # Initialize mouse odometer
     odometer = MouseOdometer(args.config)

@@ -3,11 +3,14 @@
 Odometer LCD Display for Mouse Odometer
 Line 1: Current velocity in inches per second
 Line 2: Odometer-style display in inches
+
+Copyright (c) 2025 Mouse Odometer Project
+MIT License - see LICENSE file for details
 """
 
 import time
 import threading
-from typing import Optional, Callable
+from typing import Callable
 import board
 import busio
 import adafruit_character_lcd.character_lcd_rgb_i2c as character_lcd
@@ -41,6 +44,10 @@ class OdometerLCD:
         
         # Data callbacks
         self.data_callback = None
+        
+        # Periodic refresh to prevent display freeze
+        self.last_refresh_time = 0
+        self.refresh_interval = 60.0  # Force refresh every 60 seconds
         
         self._initialize_display()
     
@@ -322,75 +329,106 @@ class OdometerLCD:
         if not self.is_enabled():
             return
         
-        # Detect motion if velocity > 0
-        if velocity > 0:
-            self.detect_motion(velocity)
-        
-        # Format quadrants
-        # Upper left: "Spd:00.0" (no space, max 8 chars)
-        speed_str = self.format_velocity(velocity)  # Returns "00.0" format (4 chars)
-        upper_left = f"Spd:{speed_str}"  # "Spd:" (4 chars) + value (4 chars) = 8 chars
-        upper_left = upper_left[:8].ljust(8)
-        
-        # Upper right: "0:Top" (number on left, label on right, max 8 chars)
-        max_speed_str = self.format_max_velocity(max_velocity)  # Returns integer string
-        # Format: value + ":Top" (4 chars) = max 8 chars
-        upper_right = f"{max_speed_str}:Top"
-        upper_right = upper_right[:8]
-        
-        # Lower line: Centered 7-digit odometer + WiFi icon in lower right
-        dist_str = self.format_distance_compact(odometer)  # Returns 7-digit padded string (e.g., "0000123")
-        network_icon = self.get_network_icon(mqtt_connected)
-        
-        # For 16 columns: center 7 digits, WiFi in right corner (1 char)
-        # Layout: [padding] [7 digits] [padding] [WiFi]
-        # Total: 16 chars, WiFi takes 1 char, so 15 chars for odometer area
-        # To center 7 digits in 15 chars: (15-7)/2 = 4, so 4 spaces before, 4 spaces after
-        # Then: 4 spaces + 7 digits + 4 spaces + 1 WiFi = 16 chars
-        
-        # Create the odometer string with last digit inverse
-        # Split into 6 digits + last digit (inverse)
-        if len(dist_str) == 7:
-            first_6_digits = dist_str[:6]
-            last_digit = dist_str[6]
-            # Use inverse character if available, otherwise use normal digit
-            if hasattr(self, 'inverse_digit_map') and self.inverse_digit_map and last_digit in self.inverse_digit_map:
-                inverse_last_digit = self.inverse_digit_map[last_digit]
-                odometer_display = first_6_digits + inverse_last_digit
+        try:
+            # Detect motion if velocity > 0
+            if velocity > 0:
+                self.detect_motion(velocity)
+            
+            # Format quadrants
+            # Upper left: "Spd:00.0" (no space, max 8 chars)
+            speed_str = self.format_velocity(velocity)  # Returns "00.0" format (4 chars)
+            upper_left = f"Spd:{speed_str}"  # "Spd:" (4 chars) + value (4 chars) = 8 chars
+            upper_left = upper_left[:8].ljust(8)
+            
+            # Upper right: "0:Top" (number on left, label on right, max 8 chars)
+            max_speed_str = self.format_max_velocity(max_velocity)  # Returns integer string
+            # Format: value + ":Top" (4 chars) = max 8 chars
+            upper_right = f"{max_speed_str}:Top"
+            upper_right = upper_right[:8]
+            
+            # Lower line: Centered 7-digit odometer + WiFi icon in lower right
+            dist_str = self.format_distance_compact(odometer)  # Returns 7-digit padded string (e.g., "0000123")
+            network_icon = self.get_network_icon(mqtt_connected)
+            
+            # For 16 columns: center 7 digits, WiFi in right corner (1 char)
+            # Layout: [padding] [7 digits] [padding] [WiFi]
+            # Total: 16 chars, WiFi takes 1 char, so 15 chars for odometer area
+            # To center 7 digits in 15 chars: (15-7)/2 = 4, so 4 spaces before, 4 spaces after
+            # Then: 4 spaces + 7 digits + 4 spaces + 1 WiFi = 16 chars
+            
+            # Create the odometer string with last digit inverse
+            # Split into 6 digits + last digit (inverse)
+            if len(dist_str) == 7:
+                first_6_digits = dist_str[:6]
+                last_digit = dist_str[6]
+                # Use inverse character if available, otherwise use normal digit
+                if hasattr(self, 'inverse_digit_map') and self.inverse_digit_map and last_digit in self.inverse_digit_map:
+                    inverse_last_digit = self.inverse_digit_map[last_digit]
+                    odometer_display = first_6_digits + inverse_last_digit
+                else:
+                    # Fallback to normal digit if inverse not available
+                    odometer_display = dist_str
             else:
-                # Fallback to normal digit if inverse not available
                 odometer_display = dist_str
-        else:
-            odometer_display = dist_str
-        
-        # Center the odometer: 4 spaces + 7 digits + 4 spaces + 1 WiFi = 16
-        # WiFi in position 15 (0-indexed), so positions 0-14 for odometer
-        # Center 7 digits in 15 positions: 4 spaces + 7 digits + 4 spaces = 15
-        # Then add WiFi: 4 spaces + 7 digits + 4 spaces + WiFi = 16
-        padding_before = 4
-        padding_after = 4
-        line2 = " " * padding_before + odometer_display + " " * padding_after + network_icon[:1]
-        
-        # Ensure line2 is exactly 16 chars
-        line2 = line2[:16].ljust(16)
-        
-        # Calculate available space for each quadrant (16 columns total)
-        # Split: 8 chars left, 8 chars right
-        left_width = 8
-        right_width = 8
-        
-        # Format line 1: upper left + upper right
-        line1_left = upper_left.ljust(left_width)
-        line1_right = upper_right.rjust(right_width)
-        line1 = line1_left + line1_right
-        
-        # Ensure lines don't exceed display width
-        line1 = line1[:self.columns]
-        line2 = line2[:self.columns]
-        
-        # Update display
-        with self.lock:
-            self.lcd.message = f"{line1}\n{line2}"
+            
+            # Center the odometer: 4 spaces + 7 digits + 4 spaces + 1 WiFi = 16
+            # WiFi in position 15 (0-indexed), so positions 0-14 for odometer
+            # Center 7 digits in 15 positions: 4 spaces + 7 digits + 4 spaces = 15
+            # Then add WiFi: 4 spaces + 7 digits + 4 spaces + WiFi = 16
+            padding_before = 4
+            padding_after = 4
+            line2 = " " * padding_before + odometer_display + " " * padding_after + network_icon[:1]
+            
+            # Ensure line2 is exactly 16 chars
+            line2 = line2[:16].ljust(16)
+            
+            # Calculate available space for each quadrant (16 columns total)
+            # Split: 8 chars left, 8 chars right
+            left_width = 8
+            right_width = 8
+            
+            # Format line 1: upper left + upper right
+            line1_left = upper_left.ljust(left_width)
+            line1_right = upper_right.rjust(right_width)
+            line1 = line1_left + line1_right
+            
+            # Ensure lines don't exceed display width
+            line1 = line1[:self.columns]
+            line2 = line2[:self.columns]
+            
+            # Update display
+            message = f"{line1}\n{line2}"
+            current_time = time.time()
+            
+            # Periodic refresh to prevent display freeze
+            needs_refresh = (current_time - self.last_refresh_time > self.refresh_interval)
+            
+            with self.lock:
+                try:
+                    # Clear periodically to refresh display
+                    if needs_refresh:
+                        self.lcd.clear()
+                        time.sleep(0.01)  # Brief delay after clear
+                        self.last_refresh_time = current_time
+                    
+                    # Update message
+                    self.lcd.message = message
+                    
+                except Exception as e:
+                    print(f"❌ Error updating LCD display: {e}")
+                    # Try to recover by clearing and retrying once
+                    try:
+                        self.lcd.clear()
+                        time.sleep(0.01)
+                        self.lcd.message = message
+                        self.last_refresh_time = current_time
+                    except:
+                        pass
+                    
+        except Exception as e:
+            print(f"❌ Error updating LCD display: {e}")
+            import traceback
+            traceback.print_exc()
     
     def start_auto_update(self, data_callback: Callable, update_interval: float = 0.05):
         """
@@ -448,8 +486,14 @@ class OdometerLCD:
                             max_velocity = data[2] if len(data) > 2 else 0.0
                             mqtt_connected = data[3] if len(data) > 3 else False
                             self.update_display(velocity, odometer, max_velocity, mqtt_connected)
+                        else:
+                            # No data - log occasionally
+                            if int(time.time()) % 10 == 0:
+                                print(f"⚠️ LCD update loop: No data from callback")
                     except Exception as e:
                         print(f"❌ Error in data callback: {e}")
+                        import traceback
+                        traceback.print_exc()
                 
                 time.sleep(update_interval)
                 

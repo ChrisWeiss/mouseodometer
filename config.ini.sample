@@ -1,0 +1,90 @@
+# Mouse Odometer Configuration File
+# Copy this file to config.ini and update with your settings
+
+[mouse]
+# Mouse DPI (dots per inch) - used to convert pixels to inches
+dpi = 1000
+
+# Which axis to track: 'both', 'x', or 'y'
+track_axis = both
+
+# Specific mouse device path (null = auto-detect all mice)
+# Leave empty or set to null for auto-detection
+device = null
+
+[display]
+# Enable/disable LCD display
+enabled = true
+
+# Display update interval in seconds
+update_interval = 0.05
+
+# Seconds to keep backlight on after motion stops
+motion_timeout = 5.0
+
+[display.format]
+# Decimal places for velocity display
+velocity_precision = 2
+
+# Round distance values for display
+distance_round = true
+
+[terminal]
+# Enable/disable terminal status output
+enabled = true
+
+# Terminal update interval in seconds
+update_interval = 0.1
+
+[mqtt]
+# Enable/disable MQTT reporting
+enabled = true
+
+# MQTT broker hostname or IP address
+broker = localhost
+
+# MQTT broker port (default: 1883)
+port = 1883
+
+# MQTT username (leave empty or set to null for no authentication)
+username = null
+
+# MQTT password (leave empty or set to null for no authentication)
+password = null
+
+# MQTT topic for publishing distance data
+topic = mouseodometer/distance
+
+# MQTT Quality of Service level (0, 1, or 2)
+qos = 0
+
+# Retain MQTT messages on broker
+retain = false
+
+# Seconds between MQTT reports
+report_interval = 1.0
+
+[performance]
+# Main event loop delay in seconds (lower = faster, higher CPU)
+main_loop_delay = 0.001
+
+# Display update rate (frames per second)
+display_fps = 20
+
+# LCD update rate (frames per second)
+lcd_fps = 20
+
+[persistence]
+# Enable/disable odometer persistence (saves value across reboots)
+enabled = true
+
+# File path for storing odometer state
+file = odometer_state.json
+
+# Seconds between automatic saves
+save_interval = 10.0
+
+# If true, try to load state from MQTT if file doesn't exist (requires retain=true)
+mqtt_fallback = false
+
+

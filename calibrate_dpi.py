@@ -4,11 +4,14 @@ Mouse DPI Calibration Script
 
 This script helps you determine the correct DPI setting for your mouse
 by measuring actual physical movement and comparing it to reported movement.
+
+Copyright (c) 2025 Mouse Odometer Project
+MIT License - see LICENSE file for details
 """
 
 import time
 import math
-import json
+import configparser
 import os
 import sys
 from typing import List, Tuple
@@ -289,43 +292,38 @@ class MouseCalibrator:
             return
         
         # Load current config
-        try:
-            with open('config.json', 'r') as f:
-                config = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
-            config = {
-                "mouse_dpi": 1000,
-                "track_axis": "both",
-                "update_interval": 0.1,
-                "verbose": False,
-                "mqtt": {
-                    "enabled": False,
-                    "broker": "localhost",
-                    "port": 1883,
-                    "username": "",
-                    "password": "",
-                    "topic": "mouseodometer/distance",
-                    "qos": 0,
-                    "retain": False,
-                    "report_interval": 5.0
-                }
-            }
+        config_file = 'config.ini'
+        old_dpi = 1000
         
-        # Update DPI
-        old_dpi = config.get('mouse_dpi', 1000)
-        config['mouse_dpi'] = recommended_dpi
-        
-        # Save config
         try:
-            with open('config.json', 'w') as f:
-                json.dump(config, f, indent=2)
+            config = configparser.ConfigParser()
+            config.read(config_file)
+            
+            if config.has_section('mouse'):
+                old_dpi = config.getint('mouse', 'dpi', fallback=1000)
+            else:
+                config.add_section('mouse')
+            
+            # Update DPI
+            config.set('mouse', 'dpi', str(recommended_dpi))
+            
+            # Ensure other required options exist with defaults
+            if not config.has_option('mouse', 'track_axis'):
+                config.set('mouse', 'track_axis', 'both')
+            if not config.has_option('mouse', 'device'):
+                config.set('mouse', 'device', 'null')
+            
+            # Save config
+            with open(config_file, 'w') as f:
+                config.write(f)
+            
             print(f"\n✓ Configuration updated!")
             print(f"  Old DPI: {old_dpi}")
             print(f"  New DPI: {recommended_dpi}")
-            print(f"  Config saved to: config.json")
+            print(f"  Config saved to: {config_file}")
         except Exception as e:
             print(f"\n✗ Failed to save configuration: {e}")
-            print(f"Manually update config.json with mouse_dpi: {recommended_dpi}")
+            print(f"Manually update {config_file} with dpi = {recommended_dpi} in the [mouse] section")
         
         print(f"\nYou can now run the mouse odometer with:")
         print(f"  ./run_pi.sh")

@@ -1,8 +1,8 @@
 # Raspberry Pi specific requirements
 # Note: evdev and paho-mqtt are installed via system packages (apt)
-# This file is kept for reference but not used in setup_pi.sh
+# This file is used by setup.py for dependency installation
 
-# Pi-specific packages (installed via pip in setup_pi.sh)
+# Pi-specific packages (installed via pip in setup.py)
 RPi.GPIO==0.7.1
 
 # LCD Display support

@@ -10,6 +10,8 @@ A Raspberry Pi-based mouse odometer that tracks mouse movement distance and disp
 - **Motion Detection**: LCD backlight turns on when mouse moves, off after timeout
 - **Real-time Updates**: Live display updates as you move the mouse
 - **DPI Configuration**: Configurable mouse DPI for accurate distance calculation
+- **MQTT Integration**: Optional MQTT publishing for home automation integration
+- **Persistence**: Saves odometer state across reboots
 
 ## Hardware Requirements
 
@@ -87,22 +89,22 @@ sudo usermod -a -G gpio $USER
 # Test I2C communication
 sudo i2cdetect -y 1
 
-# Test LCD display
-python3 tests/test_runner.py --test test_lcd.py
+# Test LCD display (if odometer_lcd module is available)
+python3 -c "from odometer_lcd import OdometerLCD; print('LCD module OK')"
 
 # Test mouse device access
-python3 tests/test_runner.py --test test_device_access.py
+python3 -c "import evdev; devices = [evdev.InputDevice(path) for path in evdev.list_devices()]; print('Available input devices:', [d.name for d in devices])"
 ```
 
 ## Usage
 
 ### Basic Usage
 ```bash
-# Run with default settings from config.json
+# Run with default settings from config.ini
 python3 mouse_odometer.py
 
 # Run with custom config file
-python3 mouse_odometer.py --config my_config.json
+python3 mouse_odometer.py --config my_config.ini
 
 # Run without LCD display
 python3 mouse_odometer.py --no-lcd
@@ -116,9 +118,10 @@ python3 mouse_odometer.py --no-terminal
 python3 mouse_odometer.py [options]
 
 Options:
-  --config CONFIG       Configuration file path (default: config.json)
+  --config CONFIG       Configuration file path (default: config.ini)
   --no-lcd              Disable LCD display
   --no-terminal         Disable terminal output
+  --check, --diagnose   Run system diagnostics and exit
 ```
 
 ## LCD Display Format
@@ -139,21 +142,19 @@ Dist: 123 in
 mouseodometer/
 ├── README.md                    # This file (complete documentation)
 ├── LICENSE                      # MIT License
-├── DEVELOPMENT_LOG.md          # Complete development history
 ├── requirements-pi.txt          # Python dependencies
+├── pyproject.toml               # Python project configuration
 ├── run_pi.sh                   # Raspberry Pi startup script
 ├── setup.py                    # Unified setup script
-├── config.json                 # Configuration file
+├── install_service.sh          # Install systemd service script
+├── uninstall_service.sh        # Uninstall systemd service script
+├── mouse-odometer.service      # Systemd service file
+├── config.ini                  # Configuration file (create from config.ini.sample)
+├── config.ini.sample           # Sample configuration file
+├── odometer_state.json         # Odometer state persistence file
 ├── mouse_odometer.py           # Unified main script
 ├── odometer_lcd.py            # LCD display module
-├── calibrate_dpi.py            # DPI calibration utility
-└── tests/                      # Test scripts directory
-    ├── README.md               # Test scripts documentation
-    ├── test_runner.py          # Unified test runner
-    ├── test_lcd.py            # LCD display tests
-    ├── test_buttons.py        # Button detection tests
-    ├── test_device_access.py  # Mouse device access tests
-    └── ...                     # Other test scripts
+└── calibrate_dpi.py            # DPI calibration utility
 ```
 
 ## Configuration
@@ -167,12 +168,15 @@ python3 setup.py --config
 ```
 
 ### Configuration File
-All settings are stored in `config.json`:
+All settings are stored in `config.ini` (INI format):
 - Mouse settings (DPI, axis tracking, device)
 - Display settings (LCD, motion timeout, formatting)
 - Terminal settings (output, verbosity)
 - MQTT settings (broker, credentials, topics)
 - Performance settings (refresh rates, delays)
+- Persistence settings (state saving)
+
+Copy `config.ini.sample` to `config.ini` and customize as needed.
 
 ## Troubleshooting
 
@@ -196,54 +200,61 @@ All settings are stored in `config.json`:
 
 3. **No Mouse Movement Detected**
    ```bash
-   # Test mouse device access
-   python3 tests/test_device_access.py
+   # List available input devices
+   python3 -c "import evdev; [print(f'{d.path}: {d.name}') for d in [evdev.InputDevice(p) for p in evdev.list_devices()]]"
    
-   # Test specific mouse device
-   python3 tests/test_specific_device.py
+   # Check if user is in input group
+   groups $USER
+   
+   # Test with specific device path
+   python3 mouse_odometer.py --config config.ini
+   # Then check config.ini and set device = /dev/input/eventX if needed
    ```
 
 ### Debugging
 
-1. **Run hardware diagnostics:**
+1. **Run comprehensive diagnostics:**
    ```bash
-   python3 tests/test_runner.py --test diagnose_hardware.py
+   python3 mouse_odometer.py --check
+   ```
+   This checks:
+   - Configuration file validity
+   - Python dependencies
+   - Mouse device access and permissions
+   - LCD display availability
+   - MQTT service, port, library, and connection
+   - Persistence configuration and state
+
+2. **Run setup diagnostics:**
+   ```bash
+   python3 setup.py --test
    ```
 
-2. **Test individual components:**
+3. **Test DPI calibration:**
    ```bash
-   python3 tests/test_runner.py --test test_lcd.py
-   python3 tests/test_runner.py --test test_device_access.py
+   python3 calibrate_dpi.py
    ```
 
-3. **Run all tests:**
+4. **Check service logs:**
    ```bash
-   python3 tests/test_runner.py --all
+   sudo journalctl -u mouse-odometer -f
    ```
 
-4. **Interactive test mode:**
-   ```bash
-   python3 tests/test_runner.py --interactive
-   ```
+5. **Check configuration:**
+   Review `config.ini` settings to ensure they match your hardware and preferences
 
 ## Development
 
-### Development History
-The complete development process, including all prompts, responses, and decisions, is documented in [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md). This file contains:
-- Complete development timeline
-- All user prompts and responses
-- Technical challenges and solutions
-- Key development decisions
-- Lessons learned
-- Future enhancement ideas
-
-### Test Scripts
-All test scripts are located in the `tests/` directory. See `tests/README.md` for detailed information about each test script.
+### Project Components
+- **Main application**: `mouse_odometer.py` - Core mouse tracking and odometer logic (includes built-in diagnostics with `--check`)
+- **LCD display**: `odometer_lcd.py` - LCD display with motion-activated backlight
+- **Setup utility**: `setup.py` - Interactive setup and configuration
+- **DPI calibration**: `calibrate_dpi.py` - Tool to determine correct mouse DPI
 
 ### Adding Features
 - LCD display logic: `odometer_lcd.py`
 - Mouse tracking logic: `mouse_odometer.py`
-- Test scripts: `tests/` directory
+- Configuration: Edit `config.ini` or use `setup.py --config`
 
 ## License
 
@@ -270,6 +281,7 @@ The only requirement is that you include the original copyright notice and licen
 
 For issues and questions:
 1. Check the troubleshooting section
-2. Run the diagnostic tests
-3. Check the test scripts for examples
-4. Create an issue in the repository
+2. Run `python3 setup.py --test` for diagnostics
+3. Check `config.ini` configuration
+4. Review service logs: `sudo journalctl -u mouse-odometer -f`
+5. Create an issue in the repository
