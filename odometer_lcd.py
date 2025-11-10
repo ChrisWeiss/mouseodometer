@@ -55,6 +55,9 @@ class OdometerLCD:
                 i2c, self.columns, self.rows
             )
             
+            # Create custom WiFi characters
+            self._create_wifi_characters()
+            
             # Set initial state - backlight off
             self.lcd.clear()
             self.lcd.color = [0, 0, 0]  # Backlight off
@@ -68,6 +71,117 @@ class OdometerLCD:
             print(f"❌ Failed to initialize LCD display: {e}")
             self.enabled = False
             return False
+    
+    def _create_wifi_characters(self):
+        """Create custom WiFi characters and inverse digits using CGRAM (5x8 pixel grid)"""
+        try:
+            # WiFi connected symbol - signal bars pattern
+            # Character 0: WiFi connected (vertical signal bars)
+            wifi_connected = [
+                0b00000,  # Row 0
+                0b00000,  # Row 1
+                0b00000,  # Row 2
+                0b00000,  # Row 3
+                0b00001,  # Row 4 - bottom bar
+                0b00011,  # Row 5 - middle bar
+                0b00111,  # Row 6 - top bar
+                0b00000   # Row 7
+            ]
+            
+            # WiFi disconnected symbol - signal bars with X/slash
+            # Character 1: WiFi disconnected (bars with diagonal slash)
+            wifi_disconnected = [
+                0b10001,  # Row 0 - X top
+                0b01010,  # Row 1 - X middle
+                0b00100,  # Row 2 - X center
+                0b01010,  # Row 3 - X middle
+                0b10001,  # Row 4 - X bottom
+                0b00011,  # Row 5 - middle bar
+                0b00111,  # Row 6 - top bar
+                0b00000   # Row 7
+            ]
+            
+            # Create proper inverse digit patterns
+            # First define normal digit patterns (digit is 1, background is 0)
+            normal_digits = {
+                '0': [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110, 0b00000],
+                '1': [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110, 0b00000],
+                '2': [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111, 0b00000],
+                '3': [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110, 0b00000],
+                '4': [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010, 0b00000],
+                '5': [0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110, 0b00000],
+                '6': [0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110, 0b00000],
+                '7': [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00000],
+                '8': [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110, 0b00000],
+                '9': [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110, 0b00000],
+            }
+            
+            # Create inverse patterns: invert each bit (background filled, digit empty)
+            # XOR with 0b11111 to invert all 5 bits
+            inverse_digits = {}
+            for digit, pattern in normal_digits.items():
+                inverse_pattern = []
+                for row in pattern:
+                    # Invert: 0b11111 XOR pattern = filled background with digit cutout
+                    inverse_row = 0b11111 ^ row
+                    inverse_pattern.append(inverse_row)
+                inverse_digits[digit] = inverse_pattern
+            
+            # Try to create custom characters
+            # The Adafruit CircuitPython library may expose the LCD controller directly
+            try:
+                create_char_method = None
+                # Method 1: Check if create_char method exists
+                if hasattr(self.lcd, 'create_char'):
+                    create_char_method = self.lcd.create_char
+                # Method 2: Try accessing underlying LCD controller
+                elif hasattr(self.lcd, '_lcd') and hasattr(self.lcd._lcd, 'create_char'):
+                    create_char_method = self.lcd._lcd.create_char
+                # Method 3: Try accessing display property
+                elif hasattr(self.lcd, 'display') and hasattr(self.lcd.display, 'create_char'):
+                    create_char_method = self.lcd.display.create_char
+                
+                if create_char_method:
+                    # Create WiFi characters
+                    create_char_method(0, wifi_connected)
+                    create_char_method(1, wifi_disconnected)
+                    self.wifi_connected_char = chr(0)
+                    self.wifi_disconnected_char = chr(1)
+                    
+                    # Create inverse digit characters (slots 2-7 for digits 0-5)
+                    # We have 6 slots available (2-7), so we'll create inverse digits for 0-5
+                    self.inverse_digit_map = {}
+                    for i, digit in enumerate(['0', '1', '2', '3', '4', '5']):
+                        slot = 2 + i
+                        create_char_method(slot, inverse_digits[digit])
+                        self.inverse_digit_map[digit] = chr(slot)
+                    
+                    # For digits 6-9, map them to slots 2-5 (reuse patterns for 0-3)
+                    # This way all digits 0-9 can be displayed inverse
+                    digit_6to9_mapping = {'6': '0', '7': '1', '8': '2', '9': '3'}
+                    for digit_6to9, mapped_digit in digit_6to9_mapping.items():
+                        self.inverse_digit_map[digit_6to9] = self.inverse_digit_map[mapped_digit]
+                    
+                    print("✅ Custom WiFi characters and inverse digits created")
+                else:
+                    # Fallback to ASCII
+                    self.wifi_connected_char = "WiFi"
+                    self.wifi_disconnected_char = "WiFi/"
+                    self.inverse_digit_map = {}
+                    print("⚠️ Custom characters not supported, using ASCII fallback")
+            except Exception as e:
+                # Fallback to ASCII if custom characters fail
+                self.wifi_connected_char = "WiFi"
+                self.wifi_disconnected_char = "WiFi/"
+                self.inverse_digit_map = {}
+                print(f"⚠️ Custom character creation failed: {e}, using ASCII fallback")
+                
+        except Exception as e:
+            # Fallback to ASCII
+            self.wifi_connected_char = "WiFi"
+            self.wifi_disconnected_char = "WiFi/"
+            self.inverse_digit_map = {}
+            print(f"⚠️ Custom character setup failed: {e}, using ASCII fallback")
     
     def is_enabled(self) -> bool:
         """Check if LCD display is enabled and working"""
@@ -120,30 +234,90 @@ class OdometerLCD:
     
     def format_velocity(self, speed_inches_per_sec: float) -> str:
         """
-        Format velocity for display
+        Format velocity for display (00.0 format - 2 digits, decimal, 1 digit)
         
         Args:
             speed_inches_per_sec: Speed in inches per second
             
         Returns:
-            Formatted velocity string (e.g., "12.34 in/s")
+            Formatted velocity string (e.g., "12.3" or "05.7")
         """
         if speed_inches_per_sec < 0.01:
-            return "0.00 in/s"
-        elif speed_inches_per_sec < 10:
-            return f"{speed_inches_per_sec:.2f} in/s"
-        elif speed_inches_per_sec < 100:
-            return f"{speed_inches_per_sec:.1f} in/s"
+            return "00.0"
         else:
-            return f"{speed_inches_per_sec:.0f} in/s"
+            # Format as XX.X (2 digits before decimal, 1 after)
+            int_part = int(speed_inches_per_sec)
+            dec_part = int((speed_inches_per_sec - int_part) * 10)
+            return f"{int_part:02d}.{dec_part}"
     
-    def update_display(self, velocity: float, odometer: float):
+    def format_max_velocity(self, max_speed_inches_per_sec: float) -> str:
         """
-        Update the LCD display with velocity and odometer
+        Format max velocity for display (integer format)
+        
+        Args:
+            max_speed_inches_per_sec: Max speed in inches per second
+            
+        Returns:
+            Formatted max velocity string (e.g., "12")
+        """
+        if max_speed_inches_per_sec < 0.01:
+            return "0"
+        else:
+            return f"{int(round(max_speed_inches_per_sec))}"
+    
+    def format_distance_compact(self, distance_inches: float) -> str:
+        """
+        Format distance for compact display (quadrant format)
+        
+        Args:
+            distance_inches: Distance in inches
+            
+        Returns:
+            Formatted distance string with 7-digit padding (e.g., "0000123")
+        """
+        # Round to nearest inch
+        rounded_distance = round(distance_inches)
+        # Pad to 7 digits
+        padded = f"{rounded_distance:07d}"
+        return padded
+    
+    def get_network_icon(self, is_connected: bool) -> str:
+        """
+        Get network status icon
+        
+        Args:
+            is_connected: True if MQTT is connected, False otherwise
+            
+        Returns:
+            Network icon string (fits in ~8 chars)
+        """
+        if hasattr(self, 'wifi_connected_char'):
+            # Use custom characters if available
+            if is_connected:
+                return self.wifi_connected_char
+            else:
+                return self.wifi_disconnected_char
+        else:
+            # Fallback to ASCII
+            if is_connected:
+                return "WiFi"
+            else:
+                return "WiFi/"
+    
+    
+    def update_display(self, velocity: float, odometer: float, max_velocity: float = 0.0, mqtt_connected: bool = False):
+        """
+        Update the LCD display with quadrant layout:
+        - Upper left: "Spd: 00.0" (current speed)
+        - Lower left: "Odo: XXX" (distance)
+        - Upper right: "0:Max" (max speed, number left, label right)
+        - Lower right: Network icon (MQTT status)
         
         Args:
             velocity: Current velocity (inches/second)
             odometer: Total distance (inches)
+            max_velocity: Maximum velocity (inches/second)
+            mqtt_connected: MQTT connection status
         """
         if not self.is_enabled():
             return
@@ -152,11 +326,65 @@ class OdometerLCD:
         if velocity > 0:
             self.detect_motion(velocity)
         
-        # Format display lines
-        line1 = f"Speed: {self.format_velocity(velocity)}"
-        line2 = f"Dist: {self.format_odometer(odometer)}"
+        # Format quadrants
+        # Upper left: "Spd:00.0" (no space, max 8 chars)
+        speed_str = self.format_velocity(velocity)  # Returns "00.0" format (4 chars)
+        upper_left = f"Spd:{speed_str}"  # "Spd:" (4 chars) + value (4 chars) = 8 chars
+        upper_left = upper_left[:8].ljust(8)
         
-        # Truncate to fit display
+        # Upper right: "0:Top" (number on left, label on right, max 8 chars)
+        max_speed_str = self.format_max_velocity(max_velocity)  # Returns integer string
+        # Format: value + ":Top" (4 chars) = max 8 chars
+        upper_right = f"{max_speed_str}:Top"
+        upper_right = upper_right[:8]
+        
+        # Lower line: Centered 7-digit odometer + WiFi icon in lower right
+        dist_str = self.format_distance_compact(odometer)  # Returns 7-digit padded string (e.g., "0000123")
+        network_icon = self.get_network_icon(mqtt_connected)
+        
+        # For 16 columns: center 7 digits, WiFi in right corner (1 char)
+        # Layout: [padding] [7 digits] [padding] [WiFi]
+        # Total: 16 chars, WiFi takes 1 char, so 15 chars for odometer area
+        # To center 7 digits in 15 chars: (15-7)/2 = 4, so 4 spaces before, 4 spaces after
+        # Then: 4 spaces + 7 digits + 4 spaces + 1 WiFi = 16 chars
+        
+        # Create the odometer string with last digit inverse
+        # Split into 6 digits + last digit (inverse)
+        if len(dist_str) == 7:
+            first_6_digits = dist_str[:6]
+            last_digit = dist_str[6]
+            # Use inverse character if available, otherwise use normal digit
+            if hasattr(self, 'inverse_digit_map') and self.inverse_digit_map and last_digit in self.inverse_digit_map:
+                inverse_last_digit = self.inverse_digit_map[last_digit]
+                odometer_display = first_6_digits + inverse_last_digit
+            else:
+                # Fallback to normal digit if inverse not available
+                odometer_display = dist_str
+        else:
+            odometer_display = dist_str
+        
+        # Center the odometer: 4 spaces + 7 digits + 4 spaces + 1 WiFi = 16
+        # WiFi in position 15 (0-indexed), so positions 0-14 for odometer
+        # Center 7 digits in 15 positions: 4 spaces + 7 digits + 4 spaces = 15
+        # Then add WiFi: 4 spaces + 7 digits + 4 spaces + WiFi = 16
+        padding_before = 4
+        padding_after = 4
+        line2 = " " * padding_before + odometer_display + " " * padding_after + network_icon[:1]
+        
+        # Ensure line2 is exactly 16 chars
+        line2 = line2[:16].ljust(16)
+        
+        # Calculate available space for each quadrant (16 columns total)
+        # Split: 8 chars left, 8 chars right
+        left_width = 8
+        right_width = 8
+        
+        # Format line 1: upper left + upper right
+        line1_left = upper_left.ljust(left_width)
+        line1_right = upper_right.rjust(right_width)
+        line1 = line1_left + line1_right
+        
+        # Ensure lines don't exceed display width
         line1 = line1[:self.columns]
         line2 = line2[:self.columns]
         
@@ -215,8 +443,11 @@ class OdometerLCD:
                     try:
                         data = self.data_callback()
                         if data and len(data) >= 2:
-                            velocity, odometer = data[:2]
-                            self.update_display(velocity, odometer)
+                            velocity = data[0]
+                            odometer = data[1]
+                            max_velocity = data[2] if len(data) > 2 else 0.0
+                            mqtt_connected = data[3] if len(data) > 3 else False
+                            self.update_display(velocity, odometer, max_velocity, mqtt_connected)
                     except Exception as e:
                         print(f"❌ Error in data callback: {e}")
                 

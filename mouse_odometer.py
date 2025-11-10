@@ -46,6 +46,12 @@ class MouseOdometer:
         self.config = self._load_config(config_file)
         self.is_running = False
         
+        # Persistence settings
+        self.persistence_file = self.config.get("persistence", {}).get("file", "odometer_state.json")
+        self.persistence_enabled = self.config.get("persistence", {}).get("enabled", True)
+        self.save_interval = self.config.get("persistence", {}).get("save_interval", 10.0)  # Save every 10 seconds
+        self.last_save_time = time.time()
+        
         # Mouse tracking
         self.total_x_movement = 0.0
         self.total_y_movement = 0.0
@@ -53,6 +59,10 @@ class MouseOdometer:
         self.total_distance_inches = 0.0
         self.start_time = time.time()
         self.last_move_time = None
+        
+        # Load persisted odometer value
+        if self.persistence_enabled:
+            self._load_odometer_state()
         
         # Speed tracking
         self.current_speed_pixels_per_sec = 0.0
@@ -124,9 +134,15 @@ class MouseOdometer:
     
     def _get_lcd_data(self):
         """Get data for LCD display."""
+        mqtt_connected = False
+        if self.mqtt_reporter:
+            mqtt_connected = self.mqtt_reporter.connected
+        
         return (
             self.current_speed_inches_per_sec,
-            self.total_distance_inches
+            self.total_distance_inches,
+            self.max_speed_inches_per_sec,
+            mqtt_connected
         )
     
     def process_movement(self, dx: int, dy: int) -> None:
@@ -163,6 +179,11 @@ class MouseOdometer:
         
         # Update displays
         self._update_displays(current_time)
+        
+        # Save odometer state periodically
+        if self.persistence_enabled and current_time - self.last_save_time >= self.save_interval:
+            self._save_odometer_state()
+            self.last_save_time = current_time
     
     def _update_displays(self, current_time: float):
         """Update LCD and terminal displays."""
@@ -243,6 +264,13 @@ class MouseOdometer:
             self.lcd.display_message("Mouse Odometer", "Stopped", force_backlight=True)
             time.sleep(0.5)
             self.lcd.cleanup()
+        
+        if self.mqtt_reporter:
+            self.mqtt_reporter.disconnect()
+        
+        # Save final odometer state on shutdown
+        if self.persistence_enabled:
+            self._save_odometer_state()
         
         print(f"\nMouse Odometer stopped.")
     
@@ -389,6 +417,79 @@ class MouseOdometer:
             'session_time': session_time,
             'dpi': self.config["mouse"]["dpi"]
         }
+    
+    def _load_odometer_state(self):
+        """Load persisted odometer state from file or MQTT."""
+        # Try loading from local file first
+        if os.path.exists(self.persistence_file):
+            try:
+                with open(self.persistence_file, 'r') as f:
+                    state = json.load(f)
+                    self.total_distance_inches = state.get('total_distance_inches', 0.0)
+                    self.total_distance_pixels = state.get('total_distance_pixels', 0.0)
+                    self.total_x_movement = state.get('total_x_movement', 0.0)
+                    self.total_y_movement = state.get('total_y_movement', 0.0)
+                    print(f"✅ Loaded odometer state: {self.total_distance_inches:.2f} inches")
+                    return
+            except Exception as e:
+                print(f"⚠️ Failed to load odometer state from file: {e}")
+        
+        # Try loading from MQTT if enabled and file doesn't exist
+        if self.config.get("persistence", {}).get("mqtt_fallback", False) and self.mqtt_reporter:
+            try:
+                self._load_from_mqtt()
+            except Exception as e:
+                print(f"⚠️ Failed to load odometer state from MQTT: {e}")
+    
+    def _load_from_mqtt(self):
+        """Attempt to load the last odometer value from MQTT (if retain is enabled)."""
+        if not self.mqtt_reporter or not self.mqtt_reporter.connected:
+            return
+        
+        try:
+            # Subscribe to the topic to get the last retained message
+            topic = self.config["mqtt"].get('topic', 'mouseodometer/distance')
+            
+            # Create a temporary subscriber to get the last message
+            def on_message(client, userdata, msg):
+                try:
+                    data = json.loads(msg.payload.decode())
+                    self.total_distance_inches = data.get('total_inches', 0.0)
+                    self.total_distance_pixels = data.get('total_pixels', 0.0)
+                    self.total_x_movement = data.get('x_movement', 0.0)
+                    self.total_y_movement = data.get('y_movement', 0.0)
+                    print(f"✅ Loaded odometer state from MQTT: {self.total_distance_inches:.2f} inches")
+                except Exception as e:
+                    print(f"⚠️ Failed to parse MQTT message: {e}")
+            
+            # Subscribe and wait briefly for retained message
+            self.mqtt_reporter.client.on_message = on_message
+            self.mqtt_reporter.client.subscribe(topic)
+            time.sleep(0.5)  # Brief wait for retained message
+        except Exception as e:
+            print(f"⚠️ MQTT load failed: {e}")
+    
+    def _save_odometer_state(self):
+        """Save current odometer state to file."""
+        try:
+            state = {
+                'total_distance_inches': self.total_distance_inches,
+                'total_distance_pixels': self.total_distance_pixels,
+                'total_x_movement': self.total_x_movement,
+                'total_y_movement': self.total_y_movement,
+                'last_updated': time.time()
+            }
+            
+            # Write to temporary file first, then rename (atomic write)
+            temp_file = self.persistence_file + ".tmp"
+            with open(temp_file, 'w') as f:
+                json.dump(state, f, indent=2)
+            
+            # Atomic rename
+            os.replace(temp_file, self.persistence_file)
+            
+        except Exception as e:
+            print(f"⚠️ Failed to save odometer state: {e}")
 
 
 class MQTTReporter:
@@ -413,15 +514,49 @@ class MQTTReporter:
             if username and password:
                 self.client.username_pw_set(username, password)
             
+            # Set up connection callbacks
+            def on_connect(client, userdata, flags, rc):
+                if rc == 0:
+                    self.connected = True
+                    print("✅ MQTT connected")
+                else:
+                    self.connected = False
+                    print(f"❌ MQTT connection failed with code {rc}")
+            
+            def on_disconnect(client, userdata, rc):
+                self.connected = False
+                if rc != 0:
+                    print(f"⚠️ MQTT unexpected disconnection (rc={rc})")
+            
+            self.client.on_connect = on_connect
+            self.client.on_disconnect = on_disconnect
+            
+            # Connect to broker (non-blocking)
             self.client.connect(
                 self.config.get('broker', 'localhost'),
                 self.config.get('port', 1883),
                 self.config.get('keepalive', 60)
             )
-            self.connected = True
-            print("✅ MQTT connected")
+            
+            # Start the network loop to actually establish the connection
+            self.client.loop_start()
+            
+            # Give it a moment to connect
+            time.sleep(0.5)
+            
         except Exception as e:
             print(f"❌ MQTT connection failed: {e}")
+            self.connected = False
+    
+    def disconnect(self):
+        """Disconnect from MQTT broker."""
+        if self.client:
+            try:
+                self.client.loop_stop()
+                self.client.disconnect()
+                self.connected = False
+            except Exception:
+                pass
     
     def report_distance(self, total_pixels: float, total_inches: float, 
                        x_movement: float, y_movement: float, elapsed_time: float):

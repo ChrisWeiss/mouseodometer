@@ -44,3 +44,7 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.temp
+
+# Configuration files with sensitive data
+config.json
+odometer_state.json
