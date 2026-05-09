@@ -1,13 +1,11 @@
 # Raspberry Pi specific requirements
-# Note: evdev and paho-mqtt are installed via system packages (apt)
-# This file is used by setup.py for dependency installation
+# Use this file instead of requirements.txt on Raspberry Pi
 
-# Pi-specific packages (installed via pip in setup.py)
+# Core dependencies with Pi optimizations
+pynput==1.7.6
+
+# Pi-specific packages
 RPi.GPIO==0.7.1
-
-# LCD Display support
-adafruit-blinka>=8.66.2
-adafruit-circuitpython-charlcd>=3.5.4
 
 # Optional: For better performance on Pi
 # Uncomment if you want to use these optimizations

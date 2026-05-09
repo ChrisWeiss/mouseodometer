@@ -1,287 +1,327 @@
 # Mouse Odometer
 
-A Raspberry Pi-based mouse odometer that tracks mouse movement distance and displays it on an LCD screen with motion-activated backlight.
+A Python application that tracks USB HID mouse movement and calculates the total distance traveled.
+
+**Components:** **`mouse_odometer.py`** is the **Raspberry Pi** unified app (reads `config.ini`, evdev, optional LCD/MQTT). **`mouse_odometer_desktop_pynput.py`** is the **desktop** pynput version (`--calibrate` for click-gated calibration). **`calibrate_dpi.py`** runs **on the Pi** for raw evdev CPI measurement.
 
 ## Features
 
-- **Mouse Movement Tracking**: Tracks total distance traveled by mouse in pixels and inches
-- **LCD Display**: 16x2 character LCD with motion-activated backlight
-- **Odometer Display**: Shows current velocity and total distance (rounded to nearest inch)
-- **Motion Detection**: LCD backlight turns on when mouse moves, off after timeout
-- **Real-time Updates**: Live display updates as you move the mouse
-- **DPI Configuration**: Configurable mouse DPI for accurate distance calculation
-- **MQTT Integration**: Optional MQTT publishing for home automation integration
-- **Persistence**: Saves odometer state across reboots
+- Real-time mouse movement tracking
+- Distance in **counts** (reported movement) and **physical inches/cm** using **mouse CPI/DPI**
+- Optional **`calibration_scale`** to correct wheel slip or empirical error without re-measuring CPI
+- **Click-gated calibration** (`--calibrate`): hold left button over a known distance, average runs to get scale or effective CPI
+- Speed tracking (instantaneous, average, and maximum)
+- Movement statistics (X/Y, total distance, speed metrics)
+- Clean, real-time display with final summary
 
-## Hardware Requirements
+## Requirements
 
-- Raspberry Pi (any model)
-- Adafruit 16x2 Character LCD + Keypad for Raspberry Pi
-- Mouse (USB or wireless)
+- Python 3.7+
+- macOS, Linux, Windows, or Raspberry Pi (Raspbian OS)
+- USB HID mouse
 
-## Quick Start
+## Installation
 
-### Automated Setup (Recommended)
+### Option 1: Automated Setup (Recommended)
+
+**For Raspberry Pi (Raspbian OS):**
 ```bash
-# Run unified setup script
-python3 setup.py
-
-# Configure settings interactively
-python3 setup.py --config
-
-# Test installation
-python3 setup.py --test
+# Make setup script executable and run it
+chmod +x setup_pi.sh
+./setup_pi.sh
 ```
 
-### Auto-Start on Boot (Optional)
+**Using Make (macOS/Linux):**
 ```bash
-# Install as systemd service for auto-start on boot
-./install_service.sh
-
-# Start the service immediately
-sudo systemctl start mouse-odometer
-
-# Check service status
-sudo systemctl status mouse-odometer
-
-# View live logs
-sudo journalctl -u mouse-odometer -f
-
-# Uninstall service (if needed)
-./uninstall_service.sh
+make setup
 ```
 
-### Manual Installation
-
-#### 1. Clone the Repository
+**Using setup scripts:**
 ```bash
-git clone <repository-url>
-cd mouseodometer
+# macOS/Linux
+chmod +x setup_venv.sh
+./setup_venv.sh
+
+# Windows
+setup_venv.bat
 ```
 
-#### 2. Install Dependencies
-```bash
-# Install system dependencies
-sudo apt update
-sudo apt install python3-pip i2c-tools
+### Option 2: Manual Setup
 
-# Enable I2C
-sudo raspi-config
-# Navigate to Interface Options > I2C > Enable
-
-# Install Python dependencies
-pip3 install --break-system-packages -r requirements-pi.txt
-```
-
-#### 3. Configure Permissions
-```bash
-# Add user to input group for mouse access
-sudo usermod -a -G input $USER
-
-# Add user to gpio group for button access (if using buttons)
-sudo usermod -a -G gpio $USER
-
-# Logout and login again for group changes to take effect
-```
-
-#### 4. Test Hardware
-```bash
-# Test I2C communication
-sudo i2cdetect -y 1
-
-# Test LCD display (if odometer_lcd module is available)
-python3 -c "from odometer_lcd import OdometerLCD; print('LCD module OK')"
-
-# Test mouse device access
-python3 -c "import evdev; devices = [evdev.InputDevice(path) for path in evdev.list_devices()]; print('Available input devices:', [d.name for d in devices])"
-```
+1. Clone or download this repository
+2. Create a virtual environment:
+   ```bash
+   python3 -m venv venv
+   ```
+3. Activate the virtual environment:
+   ```bash
+   # macOS/Linux
+   source venv/bin/activate
+   
+   # Windows
+   venv\Scripts\activate
+   ```
+4. Install the required dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
 
 ## Usage
 
-### Basic Usage
+### Quick Start (Automated)
+
+**For Raspberry Pi (Raspbian OS):**
 ```bash
-# Run with default settings from config.ini
-python3 mouse_odometer.py
-
-# Run with custom config file
-python3 mouse_odometer.py --config my_config.ini
-
-# Run without LCD display
-python3 mouse_odometer.py --no-lcd
-
-# Run without terminal output
-python3 mouse_odometer.py --no-terminal
+# Make run script executable and run it
+chmod +x run_pi.sh
+./run_pi.sh
 ```
 
-### Command Line Options
+**Using Make (macOS/Linux):**
 ```bash
-python3 mouse_odometer.py [options]
-
-Options:
-  --config CONFIG       Configuration file path (default: config.ini)
-  --no-lcd              Disable LCD display
-  --no-terminal         Disable terminal output
-  --check, --diagnose   Run system diagnostics and exit
+make run
 ```
 
-## LCD Display Format
-
-The LCD displays two lines:
-
-```
-Speed: 12.34 in/s
-Dist: 123 in
-```
-
-- **Line 1**: Current velocity in inches per second
-- **Line 2**: Total distance traveled (rounded to nearest inch)
-
-## Project Structure
-
-```
-mouseodometer/
-├── README.md                    # This file (complete documentation)
-├── LICENSE                      # MIT License
-├── requirements-pi.txt          # Python dependencies
-├── pyproject.toml               # Python project configuration
-├── run_pi.sh                   # Raspberry Pi startup script
-├── setup.py                    # Unified setup script
-├── install_service.sh          # Install systemd service script
-├── uninstall_service.sh        # Uninstall systemd service script
-├── mouse-odometer.service      # Systemd service file
-├── config.ini                  # Configuration file (create from config.ini.sample)
-├── config.ini.sample           # Sample configuration file
-├── odometer_state.json         # Odometer state persistence file
-├── mouse_odometer.py           # Unified main script
-├── odometer_lcd.py            # LCD display module
-└── calibrate_dpi.py            # DPI calibration utility
-```
-
-## Configuration
-
-### Configuration Setup
+**Using run scripts:**
 ```bash
-# Interactive configuration setup
-python3 setup.py --config
+# macOS/Linux
+chmod +x run.sh
+./run.sh
 
-# This will guide you through all configuration options
+# Windows
+run.bat
 ```
 
-### Configuration File
-All settings are stored in `config.ini` (INI format):
-- Mouse settings (DPI, axis tracking, device)
-- Display settings (LCD, motion timeout, formatting)
-- Terminal settings (output, verbosity)
-- MQTT settings (broker, credentials, topics)
-- Performance settings (refresh rates, delays)
-- Persistence settings (state saving)
+### Manual Usage
 
-Copy `config.ini.sample` to `config.ini` and customize as needed.
-
-## Troubleshooting
-
-### Common Issues
-
-1. **Permission Denied Accessing Mouse**
+1. Activate the virtual environment:
    ```bash
-   sudo usermod -a -G input $USER
-   # Logout and login again
-   ```
-
-2. **LCD Not Working**
-   ```bash
-   # Check I2C is enabled
-   sudo raspi-config
-   # Enable I2C in Interface Options
+   # macOS/Linux
+   source venv/bin/activate
    
-   # Check I2C devices
-   sudo i2cdetect -y 1
+   # Windows
+   venv\Scripts\activate
    ```
 
-3. **No Mouse Movement Detected**
+2. Run the mouse odometer:
    ```bash
-   # List available input devices
-   python3 -c "import evdev; [print(f'{d.path}: {d.name}') for d in [evdev.InputDevice(p) for p in evdev.list_devices()]]"
-   
-   # Check if user is in input group
-   groups $USER
-   
-   # Test with specific device path
-   python3 mouse_odometer.py --config config.ini
-   # Then check config.ini and set device = /dev/input/eventX if needed
+   python mouse_odometer.py
    ```
 
-### Debugging
+   Optional: **click-gated calibration** (after granting accessibility / input permissions):
 
-1. **Run comprehensive diagnostics:**
    ```bash
-   python3 mouse_odometer.py --check
+   python mouse_odometer.py --calibrate
    ```
-   This checks:
-   - Configuration file validity
-   - Python dependencies
-   - Mouse device access and permissions
-   - LCD display availability
-   - MQTT service, port, library, and connection
-   - Persistence configuration and state
 
-2. **Run setup diagnostics:**
+3. Deactivate the virtual environment when done:
    ```bash
-   python3 setup.py --test
+   deactivate
    ```
 
-3. **Test DPI calibration:**
-   ```bash
-   python3 calibrate_dpi.py
-   ```
+The application will prompt you for:
+- **Mouse CPI/DPI** (counts per inch for your sensor profile; default: 800)
+- **calibration_scale** (default: 1.0) — multiply physical inches; use after `--calibrate` or for wheel tuning
 
-4. **Check service logs:**
-   ```bash
-   sudo journalctl -u mouse-odometer -f
-   ```
+Then start moving your mouse to see real-time tracking. Press `Ctrl+C` to stop and see final results.
 
-5. **Check configuration:**
-   Review `config.ini` settings to ensure they match your hardware and preferences
+**Note:** Calibrate on the **same OS/machine** you use for tracking (pointer acceleration differs between Mac and Linux).
+
+## Example Output
+
+```
+Mouse Odometer - X: 1234.5px, Y: 567.8px, Total: 1356.2px (14.13"), Speed: 45.2px/s (0.47"/s), Time: 45.2s
+```
+
+## How It Works
+
+1. **Mouse input**: Uses the `pynput` library to capture mouse movement (cursor deltas on desktop OSes).
+2. **Distance in counts**: Euclidean step length: `distance = √(dx² + dy²)` per event.
+3. **Speed**: `distance / time_delta` between movements.
+4. **Physical distance**: `inches = distance_counts × (calibration_scale / CPI)` where **CPI** is the configured **mouse DPI** (counts per inch).
+5. **Statistics**: Totals for X/Y, path length, and speed in counts/s and inches/s.
+
+## Technical Details
+
+- **Mouse CPI/DPI**: Counts per inch reported for the active mouse profile (often 400–18000+). This drives the inch conversion, not monitor resolution.
+- **calibration_scale**: Multiplier on inches (default 1.0). Use to absorb slip, wrong nominal CPI, or belt vs tabletop differences.
+- **Deprecated `screen_dpi`**: Passing `screen_dpi=` to `MouseOdometer` is ignored and emits a `DeprecationWarning`; it was previously mistaken for physical scaling.
+- **Distance formula**: Euclidean sum of steps; real-time terminal updates while moving.
+
+## Raspberry Pi / headless note
+
+This repo’s **desktop** script uses **pynput** (cursor motion). A headless Pi deployment often uses **evdev** and a `config.ini` instead; **calibrate there** for authoritative CPI. The math is the same: **inches ∝ counts / effective_CPI**.
+
+## Virtual Environment Management
+
+### Activating the Environment
+```bash
+# macOS/Linux
+source venv/bin/activate
+
+# Windows
+venv\Scripts\activate
+```
+
+### Deactivating the Environment
+```bash
+deactivate
+```
+
+### Updating Dependencies
+```bash
+# Activate environment first
+source venv/bin/activate  # or venv\Scripts\activate on Windows
+
+# Update requirements
+pip install --upgrade -r requirements.txt
+```
+
+### Removing the Environment
+```bash
+# Simply delete the venv directory
+rm -rf venv  # macOS/Linux
+rmdir /s venv  # Windows
+```
 
 ## Development
 
-### Project Components
-- **Main application**: `mouse_odometer.py` - Core mouse tracking and odometer logic (includes built-in diagnostics with `--check`)
-- **LCD display**: `odometer_lcd.py` - LCD display with motion-activated backlight
-- **Setup utility**: `setup.py` - Interactive setup and configuration
-- **DPI calibration**: `calibrate_dpi.py` - Tool to determine correct mouse DPI
+### Available Make Commands
+```bash
+make help        # Show all available commands
+make setup       # Set up virtual environment
+make run         # Run the mouse odometer
+make install-dev # Install development dependencies
+make test        # Run tests
+make lint        # Run linting
+make format      # Format code
+make clean       # Clean up environment and cache files
+```
 
-### Adding Features
-- LCD display logic: `odometer_lcd.py`
-- Mouse tracking logic: `mouse_odometer.py`
-- Configuration: Edit `config.ini` or use `setup.py --config`
+### Development Dependencies
+Install additional development tools:
+```bash
+make install-dev
+```
+
+This installs:
+- Code formatting (black, isort)
+- Linting (flake8)
+- Testing (pytest, pytest-cov)
+- Documentation (sphinx)
+
+## Raspberry Pi Setup
+
+### Prerequisites
+- Raspberry Pi 3B+ or newer (recommended)
+- Raspbian OS (Bullseye or newer)
+- USB mouse connected
+- Internet connection for package installation
+
+### Quick Setup on Raspberry Pi
+```bash
+# Clone the repository
+git clone <repository-url>
+cd MouseOdometer
+
+# Run the Pi-specific setup
+chmod +x setup_pi.sh
+./setup_pi.sh
+
+# Run the mouse odometer
+chmod +x run_pi.sh
+./run_pi.sh
+```
+
+### Pi-Specific Features
+- Optimized for ARM architecture
+- Includes RPi.GPIO for potential hardware integration
+- Performance optimizations for Pi hardware
+- Automatic permission setup for mouse access
+
+### Pi Performance Tips
+1. **Overclocking**: Consider overclocking your Pi for better performance
+   ```bash
+   sudo raspi-config
+   # Navigate to Advanced Options > Overclock
+   ```
+
+2. **Memory Split**: Increase GPU memory split if using desktop
+   ```bash
+   sudo raspi-config
+   # Navigate to Advanced Options > Memory Split
+   ```
+
+3. **Disable Unused Services**: Disable unnecessary services to free up resources
+   ```bash
+   sudo systemctl disable bluetooth
+   sudo systemctl disable hciuart
+   ```
+
+## Troubleshooting
+
+### Permission Issues (macOS)
+If you get permission errors, you may need to grant accessibility permissions to your terminal or Python:
+
+1. Go to System Preferences → Security & Privacy → Privacy → Accessibility
+2. Add your terminal application (Terminal, iTerm2, etc.) to the list
+3. Restart the application
+
+### Linux Permission Issues
+You may need to run with sudo or add your user to the input group:
+
+```bash
+sudo python mouse_odometer.py
+```
+
+### Virtual Environment Issues
+If you encounter issues with the virtual environment:
+
+1. Delete the `venv` directory
+2. Re-run the setup script
+3. Make sure you're using Python 3.7 or higher
+
+### Raspberry Pi Specific Issues
+
+**Permission Denied for Mouse Access:**
+```bash
+# Add user to input group
+sudo usermod -a -G input $USER
+
+# Logout and login again, or restart
+sudo reboot
+```
+
+**Package Installation Fails:**
+```bash
+# Update package lists
+sudo apt update && sudo apt upgrade -y
+
+# Install build essentials
+sudo apt install -y build-essential python3-dev
+
+# Try installing with pip cache disabled
+pip install --no-cache-dir -r requirements-pi.txt
+```
+
+**Performance Issues on Pi:**
+- Use `requirements-pi.txt` instead of `requirements.txt`
+- Consider overclocking (see Pi Performance Tips above)
+- Close unnecessary applications
+- Use a faster SD card (Class 10 or better)
+
+**Mouse Not Detected:**
+```bash
+# Check if mouse is detected
+lsusb | grep -i mouse
+
+# Check input devices
+ls /dev/input/
+
+# Test mouse events
+sudo cat /dev/input/mice
+```
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-The MIT License is one of the most permissive open source licenses, allowing you to:
-- ✅ Use the software for any purpose
-- ✅ Modify and distribute the software
-- ✅ Use in commercial projects
-- ✅ Distribute under different licenses
-- ✅ Use in proprietary software
-
-The only requirement is that you include the original copyright notice and license text in any copies or substantial portions of the software.
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
-
-## Support
-
-For issues and questions:
-1. Check the troubleshooting section
-2. Run `python3 setup.py --test` for diagnostics
-3. Check `config.ini` configuration
-4. Review service logs: `sudo journalctl -u mouse-odometer -f`
-5. Create an issue in the repository
+This project is open source and available under the MIT License.

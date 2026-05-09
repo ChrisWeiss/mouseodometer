@@ -79,7 +79,10 @@ class MouseOdometer:
         
         # Conversion factors
         dpi = self.config["mouse"]["dpi"]
-        self.inches_per_pixel = 1.0 / dpi
+        cal = float(self.config["mouse"].get("calibration_scale", 1.0))
+        if dpi <= 0 or cal <= 0:
+            raise ValueError("mouse.dpi and mouse.calibration_scale must be positive")
+        self.inches_per_pixel = cal / float(dpi)
         
         # Display settings
         self.last_display_update = 0
@@ -102,6 +105,7 @@ class MouseOdometer:
             if config.has_section('mouse'):
                 result['mouse'] = {
                     'dpi': config.getint('mouse', 'dpi', fallback=1000),
+                    'calibration_scale': config.getfloat('mouse', 'calibration_scale', fallback=1.0),
                     'track_axis': config.get('mouse', 'track_axis', fallback='both'),
                     'device': config.get('mouse', 'device', fallback=None) if config.get('mouse', 'device', fallback=None) != 'null' else None
                 }
@@ -166,7 +170,7 @@ class MouseOdometer:
             
             # Ensure all required sections exist with defaults
             if 'mouse' not in result:
-                result['mouse'] = {"dpi": 1000, "track_axis": "both", "device": None}
+                result['mouse'] = {"dpi": 1000, "calibration_scale": 1.0, "track_axis": "both", "device": None}
             if 'display' not in result:
                 result['display'] = {"enabled": True, "update_interval": 0.05, "motion_timeout": 5.0, "format": {"velocity_precision": 2, "distance_round": True}}
             if 'terminal' not in result:
@@ -186,7 +190,7 @@ class MouseOdometer:
             traceback.print_exc()
             # Return default config
             return {
-                "mouse": {"dpi": 1000, "track_axis": "both", "device": None},
+                "mouse": {"dpi": 1000, "calibration_scale": 1.0, "track_axis": "both", "device": None},
                 "display": {"enabled": True, "update_interval": 0.05, "motion_timeout": 5.0, "format": {"velocity_precision": 2, "distance_round": True}},
                 "terminal": {"enabled": True, "update_interval": 0.1},
                 "mqtt": {"enabled": False},

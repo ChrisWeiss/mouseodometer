@@ -1,0 +1,114 @@
+# Makefile for Mouse Odometer on Raspberry Pi
+
+.PHONY: help setup-pi run-pi clean-pi install-pi-deps test-pi
+
+help: ## Show this help message
+	@echo "Mouse Odometer for Raspberry Pi - Available commands:"
+	@echo ""
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
+
+setup-pi: ## Set up virtual environment and install Pi-specific dependencies
+	@echo "Setting up Mouse Odometer for Raspberry Pi..."
+	@if [ ! -f "setup_pi.sh" ]; then \
+		echo "Error: setup_pi.sh not found!"; \
+		exit 1; \
+	fi
+	chmod +x setup_pi.sh
+	./setup_pi.sh
+
+run-pi: ## Run the mouse odometer on Pi (requires virtual environment)
+	@if [ ! -d "venv" ]; then \
+		echo "Virtual environment not found. Run 'make setup-pi' first."; \
+		exit 1; \
+	fi
+	@if [ ! -f "run_pi.sh" ]; then \
+		echo "Error: run_pi.sh not found!"; \
+		exit 1; \
+	fi
+	chmod +x run_pi.sh
+	./run_pi.sh
+
+install-pi-deps: ## Install Pi-specific system dependencies
+	@echo "Installing Pi-specific system dependencies..."
+	sudo apt update
+	sudo apt install -y \
+		python3 \
+		python3-pip \
+		python3-venv \
+		python3-dev \
+		libx11-dev \
+		libxtst-dev \
+		libxext-dev \
+		libxrender-dev \
+		libxrandr-dev \
+		libxss-dev \
+		libxi-dev \
+		libxinerama-dev \
+		libxcursor-dev \
+		libxcomposite-dev \
+		libxdamage-dev \
+		libxfixes-dev \
+		libxrandr-dev \
+		libxss-dev \
+		libxtst-dev \
+		libx11-xcb-dev \
+		libxcb-util0-dev \
+		libxcb-icccm4-dev \
+		libxcb-image0-dev \
+		libxcb-keysyms1-dev \
+		libxcb-randr0-dev \
+		libxcb-render-util0-dev \
+		libxcb-xinerama0-dev \
+		libxcb-xkb-dev \
+		libxkbcommon-x11-dev \
+		build-essential \
+		git
+
+test-pi: ## Run tests on Pi
+	@if [ ! -d "venv" ]; then \
+		echo "Virtual environment not found. Run 'make setup-pi' first."; \
+		exit 1; \
+	fi
+	. venv/bin/activate && python -m pytest
+
+clean-pi: ## Clean up Pi environment and cache files
+	rm -rf venv/
+	rm -rf __pycache__/
+	rm -rf *.pyc
+	rm -rf .pytest_cache/
+	rm -rf .coverage
+	rm -rf htmlcov/
+	@echo "Pi cleanup complete!"
+
+# Pi performance optimization
+optimize-pi: ## Optimize Pi for better performance
+	@echo "Optimizing Raspberry Pi for Mouse Odometer..."
+	@echo "Disabling unnecessary services..."
+	sudo systemctl disable bluetooth || true
+	sudo systemctl disable hciuart || true
+	@echo "Setting up input group permissions..."
+	sudo usermod -a -G input $$USER || true
+	@echo "Optimization complete! Please reboot for changes to take effect."
+	@echo "Run: sudo reboot"
+
+# Check Pi system status
+status-pi: ## Check Pi system status and requirements
+	@echo "Raspberry Pi System Status:"
+	@echo "=========================="
+	@echo "CPU Info:"
+	@cat /proc/cpuinfo | grep "Model\|Hardware\|Revision" | head -3
+	@echo ""
+	@echo "Memory:"
+	@free -h
+	@echo ""
+	@echo "Disk Usage:"
+	@df -h / | tail -1
+	@echo ""
+	@echo "Python Version:"
+	@python3 --version
+	@echo ""
+	@echo "Mouse Detection:"
+	@lsusb | grep -i mouse || echo "No USB mouse detected"
+	@echo ""
+	@echo "Input Devices:"
+	@ls /dev/input/ | grep mouse || echo "No mouse input devices found"

@@ -4,6 +4,7 @@
 [mouse]
 # Mouse DPI (dots per inch) - used to convert pixels to inches
 dpi = 1000
+calibration_scale = 1.0
 
 # Which axis to track: 'both', 'x', or 'y'
 track_axis = both
